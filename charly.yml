@@ -551,9 +551,17 @@ check-pod-rebuild-build:
                     ${CHARLY_BIN} config pod-overlay-builder >/dev/null 2>&1 || { echo "config failed"; exit 1; }
                     set +e
                     ${CHARLY_BIN} update pod-overlay-builder --build > .check/rebuild-build.log 2>&1
+                    update_rc=$?
                     set -e
                     grep -v '^plugin ' .check/rebuild-build.log | tail -6
-                    grep -q -- '--- Building overlay-base ---' .check/rebuild-build.log || { echo "update --build did not build the box it resolved"; exit 1; }
+                    # The generator emits "--- Building <box> (base …; builders none) ---", so assert the
+                    # PREFIX: the old exact literal never matched and the arm reported "did not build" on
+                    # a run where the build demonstrably happened (opencharly/charly#1327).
+                    grep -q -- '--- Building overlay-base (' .check/rebuild-build.log \
+                      || { echo "update --build did not build the box it resolved"; exit 1; }
+                    # A build appearing is not the update SUCCEEDING: a post-build failure must not hide
+                    # behind a present build line (opencharly/charly#1327).
+                    [ "$update_rc" -eq 0 ] || { echo "update --build exited $update_rc after building"; exit 1; }
                     echo REBUILD-BUILD-OK
             - check: both disposable subjects are removed again, so the bed leaves nothing running
               id: rebuild-cleaned-up
