@@ -94,6 +94,10 @@ func invokeLifecycle(ctx context.Context, req *pb.InvokeRequest) (*pb.InvokeRepl
 	return nil, fmt.Errorf("plugin-deploy-pod: unhandled lifecycle op %q", req.GetOp())
 }
 
+// checkSkipExit is `charly check`'s "this phase asserted nothing" status — a SKIP recorded as
+// a non-result (opencharly/plugin-check#110), never a failed assertion.
+const checkSkipExit = 3
+
 // podCli requests the host run `charly <argv>` via the "cli" host-builder.
 func podCli(ctx context.Context, exec *sdk.Executor, capture, bestEffort bool, argv ...string) (spec.CliReply, error) {
 	reqJSON, err := json.Marshal(spec.CliRequest{Argv: argv, Capture: capture, BestEffort: bestEffort})
@@ -631,8 +635,14 @@ func podRebuild(ctx context.Context, exec *sdk.Executor, p lifecycleParams) (*pb
 		if _, err := podCli(ctx, exec, false, false, "box", "build", baseRef); err != nil {
 			return nil, err
 		}
-		if _, err := podCli(ctx, exec, false, false, "check", "box", baseRef); err != nil {
-			return nil, err
+		if r, err := podCli(ctx, exec, false, false, "check", "box", baseRef); err != nil {
+			// exit 3 is the DELIBERATE skip (`no plan steps resolved for this image` —
+			// opencharly/plugin-check#110): a non-result, not a failure. Treating it as fatal
+			// made `update --build` impossible for any project whose boxes carry no plan steps,
+			// AFTER the build had already succeeded (opencharly/charly#1327).
+			if r.ExitCode != checkSkipExit {
+				return nil, err
+			}
 		}
 	}
 	// A pinned --tag (the `charly update <name> --tag <tag>` flag) must reach the
