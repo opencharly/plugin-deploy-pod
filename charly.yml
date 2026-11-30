@@ -361,6 +361,12 @@ arch-cdi-probe:
         distro: [arch]
         candy:
             - cdi-probe-volume
+        plan:
+            - check: the fixture image resolves to a bootable arch userland (its /etc/os-release is present)
+              id: arch-cdi-probe-userland
+              context: [build]
+              exit_status: 0
+              command: "test -f /etc/os-release"
 
 pod-cdi-keepid-bind:
     pod:
@@ -601,12 +607,6 @@ check-pod-rebuild-build:
                     ${CHARLY_BIN} remove pod-overlay-builder >/dev/null 2>&1 || true
                     echo REBUILD-CLEANED-UP
 
-# check-nested-overlay-unmounted — the NEGATIVE counterpart of charly's check-nested-overlay bed.
-# It makes the production `!ok` branch of resolveOverlayVenuePaths execute LIVE: the parent's
-# project volume is placed at a host path outside the build context, so the overlay prep refuses
-# with the volume-sharing contract's guidance instead of translating a path it cannot see.
-# (opencharly/plugin-deploy-pod#117 — the message is code, and code needs its branch executed.)
-# ---------------------------------------------------------------------------
 # The nested-overlay HOST-BUILD fixture (opencharly/plugin-deploy-pod#122).
 #
 # At `deploy add` the nested child's parent is not up yet, so the overlay build runs on the host:
@@ -620,8 +620,8 @@ check-pod-rebuild-build:
 pdp-nested-volumes:
     candy:
         description: |-
-            Declares the parent's `project` container path for the refusal fixture: the layer owns
-            the path (D-VOL-1); the deploy places only the bind's host (D-VOL-2).
+            Declares the parent's `project` container path for the host-build fixture: the layer
+            owns the path (D-VOL-1); the deploy places only the bind's host (D-VOL-2).
         candy:
             - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
         volume:
