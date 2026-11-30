@@ -90,8 +90,6 @@ github.com/opencharly/plugin-init/candy/plugin-init v0.2026237.1424 h1:Bldh1DoES
 github.com/opencharly/plugin-init/candy/plugin-init v0.2026237.1424/go.mod h1:tzB4pMZllnxK6Jpyeq5jxg4EQe1p544rQkhNdmPn788=
 github.com/opencharly/sdk v0.2026334.825 h1:xx1ldAAi0mDCElnBwddyVk8ms0x7D8Zh0cD3FcASy4M=
 github.com/opencharly/sdk v0.2026334.825/go.mod h1:XzxaFzs6SbbPjs/AYr0SIbkVTu/SFx1Y54cc9phVJmA=
-github.com/opencharly/spec v0.2026334.900 h1:Hb1dDAfFBfSGVBkSbI4S6sVzYFgZyb7zoZrAhOtfuSQ=
-github.com/opencharly/spec v0.2026334.900/go.mod h1:VrjzjP2glMbDwP4JNm50OV0MraHFZnFKTl+bVlouoso=
 github.com/opencharly/spec v0.2026334.1109 h1:MG5AkblrmkU/UtsNAlh4lqbOQAOp6kakp9XsuoIdgEQ=
 github.com/opencharly/spec v0.2026334.1109/go.mod h1:VrjzjP2glMbDwP4JNm50OV0MraHFZnFKTl+bVlouoso=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=
