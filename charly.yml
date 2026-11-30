@@ -353,6 +353,9 @@ check-pod-secret-diagnostic:
 # (D-VOL-2): it places the declared volume's backing and host only.
 arch-cdi-probe:
     candy:
+        description: |-
+            Fixture image for the CDI keep-id bed: the published arch base plus the layer that
+            declares the `probe` volume's container path, so the deploy places only the bind.
         base: ghcr.io/opencharly/arch:2026.307.1828
         build: [pac]
         distro: [arch]
@@ -604,14 +607,15 @@ check-pod-rebuild-build:
 # with the volume-sharing contract's guidance instead of translating a path it cannot see.
 # (opencharly/plugin-deploy-pod#117 — the message is code, and code needs its branch executed.)
 # ---------------------------------------------------------------------------
-# The NEGATIVE nested-overlay fixture (opencharly/plugin-deploy-pod#117).
+# The nested-overlay HOST-BUILD fixture (opencharly/plugin-deploy-pod#122).
 #
-# It makes the production `!ok` arm of resolveOverlayVenuePaths execute LIVE: the parent's
-# `project` volume is placed at a host path OUTSIDE the build context (this project's root), so
-# the prep refuses with the volume-sharing contract's guidance instead of translating a path it
-# cannot see. The entities live in THIS project so the deploy loads THIS repo's plugin — an
-# out-of-repo fixture resolves the remote plugin instead (measured: the bed's first run executed
-# the published main's older message and its assertion failed on `sharing: exclusive`).
+# At `deploy add` the nested child's parent is not up yet, so the overlay build runs on the host:
+# the served executor reports venue `local` and the build context stays the HOST path even though
+# the parent's project bind does not cover it. `check-nested-overlay-host-build` deploys this
+# fixture and asserts the build SUCCEEDS — a regression to unconditional venue translation fails
+# there (measured: `context must be a directory: "/workspace"`). The entities live in THIS project
+# so the deploy loads THIS repo's plugin; an out-of-repo fixture resolves the remote plugin
+# instead (measured).
 # ---------------------------------------------------------------------------
 pdp-nested-volumes:
     candy:
@@ -630,6 +634,10 @@ pdp-nested-volumes:
               command: "true"
 pdp-nested-parent-box:
     candy:
+        description: |-
+            Fixture parent image for the host-build bed: a fedora-minimal base with the nesting
+            layer (nested rootless podman) and the layer that declares the `project` volume's
+            container path.
         base: quay.io/fedora/fedora-minimal:43
         distro: [fedora:43, fedora]
         build: [rpm]
@@ -644,6 +652,9 @@ pdp-nested-parent-box:
               command: "true"
 pdp-nested-child-box:
     candy:
+        description: |-
+            Fixture child image for the host-build bed: a fedora-minimal base plus supervisord;
+            the bed's nested child composes it with an `add_candy` overlay.
         base: quay.io/fedora/fedora-minimal:43
         distro: [fedora:43, fedora]
         build: [rpm]

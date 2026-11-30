@@ -3,7 +3,8 @@ cdi-probe-volume:
         description: |-
             Declares the CDI keep-id bed's `probe` volume container path (/data) so the fixture
             image's label carries it: the layer owns the path (D-VOL-1) and the deploy places only
-            the bind's backing and host (D-VOL-2).
+            the bind's backing and host (D-VOL-2). A loadability check only — the label's effect is
+            proven by the deployed bind in the CDI bed, not by this step.
         # The probe touches and lists files inside the container, so the fixture layer declares
         # the tools it uses (already present in the arch base; a no-op install there).
         distro:
@@ -14,8 +15,8 @@ cdi-probe-volume:
             - name: probe
               path: /data
         plan:
-            - check: the fixture image's label carries the probe volume's container path
-              id: probe-volume-declared
+            - check: fixture
+              id: fixture
               context:
                 - build
               command: "true"
