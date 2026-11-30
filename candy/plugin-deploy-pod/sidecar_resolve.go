@@ -113,7 +113,7 @@ func resolvedSidecarFromSpec(s spec.ResolvedSidecar) deploykit.ResolvedSidecar {
 		rs.Security = *s.Security
 	}
 	for _, v := range s.Volume {
-		rs.Volume = append(rs.Volume, deploykit.VolumeMount(v))
+		rs.Volume = append(rs.Volume, deploykit.VolumeMount{VolumeName: v.VolumeName, ContainerPath: v.ContainerPath})
 	}
 	for _, sec := range s.Secret {
 		rs.Secret = append(rs.Secret, deploykit.CollectedSecret{

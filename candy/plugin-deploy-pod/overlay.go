@@ -497,13 +497,14 @@ func candyByName(candies map[string]deploykit.CandyModel, bare string) deploykit
 }
 
 // translateHostPathToVenue maps a host-side absolute path to the equivalent path inside a parent
-// venue, by walking the parent deploy node's bind-mount volumes. The EX-core
-// `PodDeployTarget.translateHostPathToVenue` body, byte-faithful, adapted to take the bind-mount
-// volume list (reply.ParentVolumes — the host prep copied parentNode.Volume) instead of the
-// package-main *DeployNode. Returns (venuePath, true) when a containing bind-mount is found;
-// ("", false) otherwise. Used by the nested pod-in-pod overlay build: the nested podman runs in
-// the parent venue + needs build-context paths expressed in the venue's filesystem view.
-func translateHostPathToVenue(hostPath string, vols []spec.DeployVolume) (string, bool) {
+// venue, by walking the parent deploy node's resolved bind mounts. The EX-core
+// `PodDeployTarget.translateHostPathToVenue` body, byte-faithful, adapted to take the parent's
+// RESOLVED bind mounts (reply.ParentVolumes — the host prep supplies the parent's resolved
+// host+container paths) instead of the package-main *DeployNode. Returns (venuePath, true) when a
+// containing bind mount is found; ("", false) otherwise. Used by the nested pod-in-pod overlay
+// build: the nested podman runs in the parent venue + needs build-context paths expressed in the
+// venue's filesystem view.
+func translateHostPathToVenue(hostPath string, vols []spec.ParentVolume) (string, bool) {
 	if hostPath == "" {
 		return "", false
 	}
@@ -511,17 +512,17 @@ func translateHostPathToVenue(hostPath string, vols []spec.DeployVolume) (string
 	// + lack trailing slashes.
 	clean := filepath.Clean(hostPath)
 	for _, v := range vols {
-		if v.Type != "bind" || v.Host == "" || v.Path == "" {
+		if v.Host == "" || v.ContainerPath == "" {
 			continue
 		}
 		hostBase := filepath.Clean(v.Host)
 		// hostPath must equal hostBase or be a subpath of it.
 		if clean == hostBase {
-			return filepath.Clean(v.Path), true
+			return filepath.Clean(v.ContainerPath), true
 		}
 		prefix := hostBase + string(filepath.Separator)
 		if after, ok := strings.CutPrefix(clean, prefix); ok {
-			return filepath.Join(v.Path, after), true
+			return filepath.Join(v.ContainerPath, after), true
 		}
 	}
 	return "", false

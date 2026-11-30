@@ -9,19 +9,17 @@ import (
 // translate_test.go — the C10 pod-in-pod build-context path translator tests, MOVED from charly
 // core (the former charly/deploy_target_pod_translate_test.go) when translateHostPathToVenue
 // dissolved out of core into the candy (P11c). The translator walks the parent deploy node's
-// bind-mount volumes, finds a bind-mount that contains the host path, and returns the equivalent
+// RESOLVED bind mounts, finds a bind-mount that contains the host path, and returns the equivalent
 // venue-side path so a nested podman build can reach the same files. The candy variant takes the
-// []spec.DeployVolume list (the host prep copies parentNode.Volume into the envelope as
+// []spec.ParentVolume list (the host prep supplies the parent's resolved host+container paths as
 // ParentVolumes) instead of the package-main *DeployNode.
 
 func TestTranslateHostPathToVenue(t *testing.T) {
-	vols := []spec.DeployVolume{
-		{Name: "project", Type: "bind", Host: "/home/user/repo", Path: "/workspace"},
-		{Name: "cache", Type: "bind", Host: "/home/user/.cache", Path: "/cache"},
-		// Non-bind volume: ignored.
-		{Name: "data", Type: "volume"},
-		// Bind without Path: ignored (no venue side to map to).
-		{Name: "tmp", Type: "bind", Host: "/tmp/x"},
+	vols := []spec.ParentVolume{
+		{Host: "/home/user/repo", ContainerPath: "/workspace"},
+		{Host: "/home/user/.cache", ContainerPath: "/cache"},
+		// Bind without a container path: ignored (no venue side to map to).
+		{Host: "/tmp/x"},
 	}
 
 	tests := []struct {
@@ -63,7 +61,7 @@ func TestTranslateHostPathToVenue_NilVolumes(t *testing.T) {
 
 // TestTranslateHostPathToVenue_EmptyVolumes: an empty volume list also returns (false).
 func TestTranslateHostPathToVenue_EmptyVolumes(t *testing.T) {
-	got, ok := translateHostPathToVenue("/home/user/repo", []spec.DeployVolume{})
+	got, ok := translateHostPathToVenue("/home/user/repo", []spec.ParentVolume{})
 	if ok {
 		t.Errorf("empty volumes: ok=true, want false (got=%q)", got)
 	}
