@@ -699,6 +699,15 @@ func podConfigWriteSelf(r spec.PodConfigWriteRequest) (spec.PodConfigWriteReply,
 	return renderAndWritePodConfig(r)
 }
 
+// sharedSeedLockDir is the state-root lock directory for shared-volume seeding.
+func sharedSeedLockDir() (string, error) {
+	root, err := storeroot.Dir(storeroot.RootState)
+	if err != nil {
+		return "", fmt.Errorf("resolving the state root for shared-volume locks: %w", err)
+	}
+	return filepath.Join(root, "locks"), nil
+}
+
 // provisionData mirrors the former BoxConfigSetupCmd.runConfig's data-provisioning block.
 func provisionData(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, c *spec.PodConfigSetupRequest, meta *spec.BoxMetadata, imageRef string, dc *deploykit.DeployConfig, bindMounts []deploykit.ResolvedBindMount, volumes []deploykit.VolumeMount, deployVolumes []spec.DeployVolume) error {
 	dataMeta := meta
@@ -747,11 +756,11 @@ func provisionData(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntim
 	}
 
 	fmt.Fprintln(os.Stderr, "Provisioning data into volumes...")
-	lockRoot, err := storeroot.Dir(storeroot.RootState)
+	lockDir, err := sharedSeedLockDir()
 	if err != nil {
-		return fmt.Errorf("resolving the state root for shared-volume locks: %w", err)
+		return err
 	}
-	seeded, err := deploykit.ProvisionData(dataEngine, dataRef, dataMeta, bindMounts, volumes, c.Box, c.Instance, filepath.Join(lockRoot, "locks"), mode)
+	seeded, err := deploykit.ProvisionData(dataEngine, dataRef, dataMeta, bindMounts, volumes, c.Box, c.Instance, lockDir, mode)
 	if err != nil {
 		return fmt.Errorf("data provisioning: %w", err)
 	}
