@@ -62,6 +62,25 @@ const engineBin = "podman"
 // rp.Boxes); opts carries DryRun + the alias-tag gates. baseUser/baseSecurity/baseRegistry are the
 // base image's OCI-label metadata (K3-W2: read PLUGIN-SIDE by the caller via deploykit.ExtractMetadata
 // — no longer part of the OverlayBuildReply wire type).
+// resolveOverlayVenuePaths translates the overlay build's host-side paths into the parent
+// venue when a nested deployment supplies parent volumes, and is a no-op otherwise. A parent
+// volume list that does not cover the project tree is the refusal this function returns — the
+// production branch the guidance test drives.
+func resolveOverlayVenuePaths(buildContext, cfPath string, parentVolumes []spec.ParentVolume) (string, string, error) {
+	if len(parentVolumes) == 0 {
+		return buildContext, cfPath, nil
+	}
+	venuePath, ok := translateHostPathToVenue(buildContext, parentVolumes)
+	if !ok {
+		return "", "", nestedOverlayProjectNotMountedError(buildContext)
+	}
+	cfInVenue := cfPath
+	if p, ok := translateHostPathToVenue(cfPath, parentVolumes); ok {
+		cfInVenue = p
+	}
+	return venuePath, cfInVenue, nil
+}
+
 // nestedOverlayProjectNotMountedError is the actionable refusal a nested overlay build raises
 // when the project tree is not visible inside the parent venue. The guidance matches the
 // volume-sharing contract (D-VOL-1/D-VOL-2): the container path is declared by the parent's
@@ -232,16 +251,9 @@ func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBui
 	// parent venue executor for a nested overlay).
 	buildContext := dg.Dir
 	cfPathInVenue := cfPath
-	venueBuildContext := buildContext
-	if len(reply.ParentVolumes) > 0 {
-		venuePath, ok := translateHostPathToVenue(buildContext, reply.ParentVolumes)
-		if !ok {
-			return "", nestedOverlayProjectNotMountedError(buildContext)
-		}
-		venueBuildContext = venuePath
-		if cfVenue, ok := translateHostPathToVenue(cfPath, reply.ParentVolumes); ok {
-			cfPathInVenue = cfVenue
-		}
+	venueBuildContext, cfPathInVenue, err := resolveOverlayVenuePaths(buildContext, cfPath, reply.ParentVolumes)
+	if err != nil {
+		return "", err
 	}
 
 	buildScript := fmt.Sprintf("%s build -f %s -t %s %s",
