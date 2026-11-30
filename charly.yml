@@ -347,19 +347,27 @@ check-pod-secret-diagnostic:
 # rebuild half is the R10 fresh rebuild: the unit is destroyed, regenerated from a fresh resolve and
 # the container recreated, and the same assertions must hold again.
 # ---------------------------------------------------------------------------
+# The bed's fixture IMAGE: the published arch base (the tag the registry actually carries —
+# 2026.323.1515 was never published; opencharly/plugin-deploy-pod#103) plus the one layer that
+# declares the `probe` volume's container path. The deploy cannot author that path any more
+# (D-VOL-2): it places the declared volume's backing and host only.
+arch-cdi-probe:
+    candy:
+        base: ghcr.io/opencharly/arch:2026.307.1828
+        build: [pac]
+        distro: [arch]
+        candy:
+            - cdi-probe-volume
+
 pod-cdi-keepid-bind:
     pod:
-        # The tag the registry actually carries: 2026.323.1515 was never published (it returns
-        # MANIFEST_UNKNOWN and the repo lists only 2026.307.1828), so charly config failed at
-        # ensure-image before this bed exercised anything (opencharly/plugin-deploy-pod#103).
         # This bed proves the user-namespace + CDI contract, not the base's freshness.
-        image: ghcr.io/opencharly/arch:2026.307.1828
+        image: arch-cdi-probe
         disposable: true
         volume:
             - name: probe
               type: bind
               host: /tmp/charly-cdi-keepid-bind
-              path: /data
 
 pod-cdi-keepid-template:
     local:
@@ -377,6 +385,20 @@ check-pod-cdi-userns:
         disposable: true
         lifecycle: test
         plan:
+            - check: the fixture image resolves — the published arch base plus the layer declaring the probe volume's container path
+              id: cdi-fixture-image-present
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: CDI-FIXTURE-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ${CHARLY_BIN} box build arch-cdi-probe >/dev/null
+                    ${CHARLY_BIN} box inspect arch-cdi-probe >/dev/null
+                    echo CDI-FIXTURE-OK
             - check: a pod deploy carrying a CDI GPU device and a bind volume emits keep-id with the
                   image user, points at the derived devices-only CDI spec, starts, and leaves the bind
                   writable with the file owned by the host user — and the same holds after the quadlet
@@ -575,3 +597,117 @@ check-pod-rebuild-build:
                     ${CHARLY_BIN} remove pod-cdi-keepid-bind >/dev/null 2>&1 || true
                     ${CHARLY_BIN} remove pod-overlay-builder >/dev/null 2>&1 || true
                     echo REBUILD-CLEANED-UP
+
+# check-nested-overlay-unmounted — the NEGATIVE counterpart of charly's check-nested-overlay bed.
+# It makes the production `!ok` branch of resolveOverlayVenuePaths execute LIVE: the parent's
+# project volume is placed at a host path outside the build context, so the overlay prep refuses
+# with the volume-sharing contract's guidance instead of translating a path it cannot see.
+# (opencharly/plugin-deploy-pod#117 — the message is code, and code needs its branch executed.)
+# ---------------------------------------------------------------------------
+# The NEGATIVE nested-overlay fixture (opencharly/plugin-deploy-pod#117).
+#
+# It makes the production `!ok` arm of resolveOverlayVenuePaths execute LIVE: the parent's
+# `project` volume is placed at a host path OUTSIDE the build context (this project's root), so
+# the prep refuses with the volume-sharing contract's guidance instead of translating a path it
+# cannot see. The entities live in THIS project so the deploy loads THIS repo's plugin — an
+# out-of-repo fixture resolves the remote plugin instead (measured: the bed's first run executed
+# the published main's older message and its assertion failed on `sharing: exclusive`).
+# ---------------------------------------------------------------------------
+pdp-nested-volumes:
+    candy:
+        description: |-
+            Declares the parent's `project` container path for the refusal fixture: the layer owns
+            the path (D-VOL-1); the deploy places only the bind's host (D-VOL-2).
+        candy:
+            - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
+        volume:
+            - name: project
+              path: /workspace
+        plan:
+            - check: fixture
+              id: fixture
+              context: [build]
+              command: "true"
+pdp-nested-parent-box:
+    candy:
+        base: quay.io/fedora/fedora-minimal:43
+        distro: [fedora:43, fedora]
+        build: [rpm]
+        candy:
+            - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
+            - '@github.com/opencharly/layer-container-nesting:v2026.321.0754'
+            - pdp-nested-volumes
+        plan:
+            - check: fixture
+              id: fixture
+              context: [build]
+              command: "true"
+pdp-nested-child-box:
+    candy:
+        base: quay.io/fedora/fedora-minimal:43
+        distro: [fedora:43, fedora]
+        build: [rpm]
+        candy:
+            - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
+        plan:
+            - check: fixture
+              id: fixture
+              context: [build]
+              command: "true"
+pdp-nested-unmounted:
+    pod:
+        image: pdp-nested-parent-box
+        disposable: true
+        lifecycle: dev
+        # The bind is deliberately NOT this project's directory.
+        volume:
+            - name: project
+              type: bind
+              host: /tmp/pdp-not-mounted-host
+        nested-child:
+            pod:
+                image: pdp-nested-child-box
+                add_candy:
+                    - '@github.com/opencharly/layer-ripgrep:v2026.235.1653'
+
+nested-not-mounted-template:
+    local:
+        description: |-
+            Minimal kind:local template for the nested-overlay host-build bed: composes THIS
+            repo's out-of-tree `plugin-deploy-pod` candy so the host builds the plugin from this
+            worktree.
+        candy:
+            - plugin-deploy-pod
+
+check-nested-overlay-host-build:
+    local:
+        from: nested-not-mounted-template
+        host: local
+        disposable: true
+        lifecycle: dev
+        description: >-
+            R10 witness for the nested-overlay build's VENUE rule. At `deploy add` the parent is
+            not up yet, so the overlay build runs on the host (the executor's venue is `local`)
+            and the build context stays the host path even though the parent's bind does not cover
+            it — the old behaviour translated anyway and podman failed with `context must be a
+            directory: "/workspace"` (measured). The fixture deliberately places the parent's
+            project bind at a host path outside this project, so a regression to unconditional
+            translation fails here. Requires network (base image + @github candy refs) and nested
+            rootless podman.
+        plan:
+            - check: a nested child's overlay builds on the HOST at deploy add, even though the parent's project bind does not cover the build context — the venue translation is skipped for a local build
+              id: nested-overlay-host-build
+              exit_status: 0
+              stdout:
+                - contains: "Overlay image ready"
+              timeout: 1800s
+              context:
+                - runtime
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    trap '${CHARLY_BIN} deploy del pdp-nested-unmounted >/dev/null 2>&1 || true' EXIT
+                    ${CHARLY_BIN} box build pdp-nested-parent-box >/dev/null
+                    ${CHARLY_BIN} box build pdp-nested-child-box >/dev/null
+                    ${CHARLY_BIN} deploy add pdp-nested-unmounted

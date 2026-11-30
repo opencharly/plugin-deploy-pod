@@ -15,6 +15,7 @@ import (
 	"github.com/opencharly/sdk/buildkit"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/sdk/kit"
+	specexec "github.com/opencharly/spec/exec"
 	"github.com/opencharly/spec/shellquote"
 	"github.com/opencharly/spec/spec"
 )
@@ -246,14 +247,28 @@ func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBui
 
 	// Build context is the PROJECT ROOT (dg.Dir), not the overlay build dir — the emitted
 	// Containerfile has `COPY candy/<name>/ /` paths relative to the project root, same as the
-	// full build (candyCopySource). For a nested pod-in-pod overlay, translate host-side paths to
-	// venue-side paths via the parent's bind-mount volumes (the candy's served executor IS the
-	// parent venue executor for a nested overlay).
+	// full build (candyCopySource).
+	//
+	// A nested pod-in-pod overlay may receive its PARENT's bind-mount volumes, and then the
+	// context must be expressed in the parent venue's filesystem view. That translation applies
+	// only when the build actually runs IN that venue: the executor is the venue contract
+	// (spec/exec), and at `deploy add` of a child whose parent is not up yet the served executor
+	// IS the local host — whose view already has the host path. Translating there hands podman a
+	// venue path the host cannot see (measured: `context must be a directory: "/workspace"`).
 	buildContext := dg.Dir
+	venueBuildContext := buildContext
 	cfPathInVenue := cfPath
-	venueBuildContext, cfPathInVenue, err := resolveOverlayVenuePaths(buildContext, cfPath, reply.ParentVolumes)
-	if err != nil {
-		return "", err
+	if len(reply.ParentVolumes) > 0 {
+		venue, err := exec.Venue(ctx)
+		if err != nil {
+			return "", fmt.Errorf("plugin-deploy-pod: reading the build executor's venue: %w", err)
+		}
+		if venue != specexec.VenueLocal {
+			venueBuildContext, cfPathInVenue, err = resolveOverlayVenuePaths(buildContext, cfPath, reply.ParentVolumes)
+			if err != nil {
+				return "", err
+			}
+		}
 	}
 
 	buildScript := fmt.Sprintf("%s build -f %s -t %s %s",
