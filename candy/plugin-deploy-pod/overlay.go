@@ -62,6 +62,14 @@ const engineBin = "podman"
 // rp.Boxes); opts carries DryRun + the alias-tag gates. baseUser/baseSecurity/baseRegistry are the
 // base image's OCI-label metadata (K3-W2: read PLUGIN-SIDE by the caller via deploykit.ExtractMetadata
 // — no longer part of the OverlayBuildReply wire type).
+// nestedOverlayProjectNotMountedError is the actionable refusal a nested overlay build raises
+// when the project tree is not visible inside the parent venue. The guidance matches the
+// volume-sharing contract (D-VOL-1/D-VOL-2): the container path is declared by the parent's
+// LAYER, and the local entry only places the declared volume with its backing and host.
+func nestedOverlayProjectNotMountedError(buildContext string) error {
+	return fmt.Errorf("plugin-deploy-pod: nested container overlay build requires the project tree at %s to be bind-mounted into the parent venue (declare a volume with `sharing: exclusive` and `path: /workspace` in the parent's layer, place it with `volume: [{name: project, type: bind, host: %s}]` in the parent charly.yml entry, then re-run)", buildContext, buildContext)
+}
+
 func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBuildReply, rp *spec.ResolvedProject, plans []*spec.InstallPlan, dir, baseName string, opts spec.LifecycleOpts, baseUser string, baseSecurity *spec.Security, baseRegistry string) (string, error) {
 	// Construct the deploykit.Generator from the resolved-project envelope — the SAME shared
 	// construction source candy/plugin-build uses (R3/DRY). Its seams (RenderService for service
@@ -228,7 +236,7 @@ func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBui
 	if len(reply.ParentVolumes) > 0 {
 		venuePath, ok := translateHostPathToVenue(buildContext, reply.ParentVolumes)
 		if !ok {
-			return "", fmt.Errorf("plugin-deploy-pod: nested container overlay build requires the project tree at %s to be bind-mounted into the parent venue (declare a volume with `sharing: exclusive` and `path: /workspace` in the parent's layer, place it with `volume: [{name: project, type: bind, host: %s}]` in the parent charly.yml entry, then re-run)", buildContext, buildContext)
+			return "", nestedOverlayProjectNotMountedError(buildContext)
 		}
 		venueBuildContext = venuePath
 		if cfVenue, ok := translateHostPathToVenue(cfPath, reply.ParentVolumes); ok {
