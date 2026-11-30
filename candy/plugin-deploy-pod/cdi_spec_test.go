@@ -49,6 +49,9 @@ devices:
         - hostPath: %[1]s
           containerPath: %[1]s
           options: [ro, nosuid, nodev, rbind, rprivate]
+        - hostPath: /usr/bin/nvidia-smi
+          containerPath: /usr/bin/nvidia-smi
+          options: [ro, nosuid, nodev, rbind, rprivate]
         - hostPath: /usr/bin/nvidia-cuda-mps-control
           containerPath: /usr/bin/nvidia-cuda-mps-control
           options: [ro, nosuid, nodev, rbind, rprivate]
@@ -87,7 +90,8 @@ containerEdits:
 	}
 
 	// The two library mounts (one per-device, one top-level), each read-only, plus the one SONAME
-	// bind the temp dir's symlink yields. The MPS binary is a mount but not a shared object.
+	// bind the temp dir's symlink yields, plus the nvidia-smi probe. The MPS binary is a mount but
+	// neither a shared object nor the probe.
 	var paths []string
 	for _, l := range libs {
 		if !l.ReadOnly {
@@ -109,6 +113,7 @@ containerEdits:
 		filepath.Join(libDir, "libcuda.so.1"): true,
 		topVersioned:                          true,
 		filepath.Join(topDir, "libnvidia-ptxjitcompiler.so.1"): true,
+		"/usr/bin/nvidia-smi": true,
 	}
 	for p := range wantPaths {
 		found := false

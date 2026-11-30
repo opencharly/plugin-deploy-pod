@@ -75,10 +75,13 @@ type cdiMount struct {
 // deriveDevicesOnlyCDI reads the host's CDI spec and returns the devices-only YAML to write plus the
 // driver-library binds that replace the spec's mounts.
 //
-// A mount becomes a bind only when it is already read-only in the spec and its container path is a
-// shared object — the driver libraries (libcuda.so.<ver> at libcuda.so.1, libnvidia-ml, …). The
-// toolkit's non-library mounts (the MPS control/server binaries, for instance) stay out: they are
-// not needed to run a workload and they are what fails first.
+// A mount becomes a bind when it is already read-only in the spec and either its container path is
+// a shared object — the driver libraries (libcuda.so.<ver> at libcuda.so.1, libnvidia-ml, …) — or it
+// is the toolkit's nvidia-smi. The GPU readiness gate probes nvidia-smi before `ollama serve`, and a
+// devices-only spec would otherwise drop the only probe on the unit; the host binary is
+// version-matched with the mounted driver libraries. The remaining non-library mounts (the MPS
+// control/server binaries, for instance) stay out: they are not needed to run a workload and they
+// are what fails first.
 func deriveDevicesOnlyCDI(hostSpecPath string) ([]byte, []deploykit.ResolvedBindMount, error) {
 	raw, err := os.ReadFile(hostSpecPath)
 	if err != nil {
@@ -117,8 +120,20 @@ func deriveDevicesOnlyCDI(hostSpecPath string) ([]byte, []deploykit.ResolvedBind
 	}
 
 	var libs []deploykit.ResolvedBindMount
+	seenSmi := map[string]bool{}
 	for _, m := range append(append([]cdiMount{}, host.ContainerEdits.Mounts...), dev.ContainerEdits.Mounts...) {
 		if m.HostPath == "" || m.ContainerPath == "" || !mountIsReadOnly(m.Options) {
+			continue
+		}
+		if filepath.Base(m.ContainerPath) == "nvidia-smi" {
+			if seenSmi[m.ContainerPath] {
+				continue
+			}
+			seenSmi[m.ContainerPath] = true
+			libs = append(libs, deploykit.ResolvedBindMount{
+				Name:     "nvidia-smi",
+				HostPath: m.HostPath, ContPath: m.ContainerPath, ReadOnly: true,
+			})
 			continue
 		}
 		if !strings.Contains(filepath.Base(m.ContainerPath), ".so") {
