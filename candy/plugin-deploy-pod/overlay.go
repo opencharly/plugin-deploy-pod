@@ -51,18 +51,6 @@ import (
 // synthesis + the deploy-name alias tag use podman.
 const engineBin = "podman"
 
-// buildOverlay synthesizes the overlay Containerfile in the candy + builds the image + tags the
-// deploy-name alias. The EX-`PodDeployTarget.buildOverlay` body, byte-faithful, adapted to consume
-// the prep envelope (reply, now HOST-ONLY metadata) + a SEPARATE render-prepped rp
-// (*spec.ResolvedProject — fetched by the caller directly via
-// InvokeProvider("build","generate",sdk.OpResolve,…), #55 step3 3-II: the host prep no longer
-// projects this envelope itself) + the ALREADY-DECODED live plans (the caller decodes reply.Plans
-// once — to compute the ExtraCandyRefs the resolve call needs — and passes them here rather than
-// this function re-decoding the same InstallPlanViews a second time, R3). dir is the project dir
-// (the build-context root); baseName is the base box name (req.Image / DeployName — the key into
-// rp.Boxes); opts carries DryRun + the alias-tag gates. baseUser/baseSecurity/baseRegistry are the
-// base image's OCI-label metadata (K3-W2: read PLUGIN-SIDE by the caller via deploykit.ExtractMetadata
-// — no longer part of the OverlayBuildReply wire type).
 // resolveOverlayVenuePaths translates the overlay build's host-side paths into the parent
 // venue when a nested deployment supplies parent volumes, and is a no-op otherwise. A parent
 // volume list that does not cover the project tree is the refusal this function returns — the
@@ -90,6 +78,18 @@ func nestedOverlayProjectNotMountedError(buildContext string) error {
 	return fmt.Errorf("plugin-deploy-pod: nested container overlay build requires the project tree at %s to be bind-mounted into the parent venue (declare a volume with `sharing: exclusive` and `path: /workspace` in the parent's layer, place it with `volume: [{name: project, type: bind, host: %s}]` in the parent charly.yml entry, then re-run)", buildContext, buildContext)
 }
 
+// buildOverlay synthesizes the overlay Containerfile in the candy + builds the image + tags the
+// deploy-name alias. The EX-`PodDeployTarget.buildOverlay` body, byte-faithful, adapted to consume
+// the prep envelope (reply, now HOST-ONLY metadata) + a SEPARATE render-prepped rp
+// (*spec.ResolvedProject — fetched by the caller directly via
+// InvokeProvider("build","generate",sdk.OpResolve,…), #55 step3 3-II: the host prep no longer
+// projects this envelope itself) + the ALREADY-DECODED live plans (the caller decodes reply.Plans
+// once — to compute the ExtraCandyRefs the resolve call needs — and passes them here rather than
+// this function re-decoding the same InstallPlanViews a second time, R3). dir is the project dir
+// (the build-context root); baseName is the base box name (req.Image / DeployName — the key into
+// rp.Boxes); opts carries DryRun + the alias-tag gates. baseUser/baseSecurity/baseRegistry are the
+// base image's OCI-label metadata (K3-W2: read PLUGIN-SIDE by the caller via deploykit.ExtractMetadata
+// — no longer part of the OverlayBuildReply wire type).
 func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBuildReply, rp *spec.ResolvedProject, plans []*spec.InstallPlan, dir, baseName string, opts spec.LifecycleOpts, baseUser string, baseSecurity *spec.Security, baseRegistry string) (string, error) {
 	// Construct the deploykit.Generator from the resolved-project envelope — the SAME shared
 	// construction source candy/plugin-build uses (R3/DRY). Its seams (RenderService for service
