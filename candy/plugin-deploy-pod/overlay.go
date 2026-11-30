@@ -228,7 +228,7 @@ func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBui
 	if len(reply.ParentVolumes) > 0 {
 		venuePath, ok := translateHostPathToVenue(buildContext, reply.ParentVolumes)
 		if !ok {
-			return "", fmt.Errorf("plugin-deploy-pod: nested container overlay build requires the project tree at %s to be bind-mounted into the parent venue (set `volumes: [{name: project, type: bind, host: %s, path: /workspace}]` on the parent charly.yml entry, then re-run)", buildContext, buildContext)
+			return "", fmt.Errorf("plugin-deploy-pod: nested container overlay build requires the project tree at %s to be bind-mounted into the parent venue (declare a volume with `sharing: exclusive` and `path: /workspace` in the parent's layer, place it with `volume: [{name: project, type: bind, host: %s}]` in the parent charly.yml entry, then re-run)", buildContext, buildContext)
 		}
 		venueBuildContext = venuePath
 		if cfVenue, ok := translateHostPathToVenue(cfPath, reply.ParentVolumes); ok {
