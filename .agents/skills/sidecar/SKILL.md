@@ -172,6 +172,12 @@ charly secrets gpg set TS_AUTHKEY_ARMADILLO_QUAIL_TS_NET tskey-auth-XXXXXXXXX
 # 4. Wipe stale state so the sidecar re-auths with the new key:
 charly volume reset <image> tailscale-state [-i <instance>]
 
+Sidecar stores are DEPLOYMENT STATE: keep every sidecar volume `exclusive` (the layer default).
+A tailscale state store, an auth token or a node identity must never be `sharing: shared` — two
+deployments would then share one node identity and one auth session. `charly volume list` and
+`volume reset` address a sidecar's state through that deployment; `remove --purge` never removes a
+shared volume, so a shared sidecar store would also leak by design.
+
 # 5. Apply:
 charly stop <image> [-i <instance>]
 charly config <image> [-i <instance>]
