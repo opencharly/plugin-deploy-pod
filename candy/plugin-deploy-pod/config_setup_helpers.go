@@ -16,6 +16,7 @@ import (
 	"github.com/opencharly/sdk/kit"
 	"github.com/opencharly/sdk/loaderkit"
 	"github.com/opencharly/spec/spec"
+	"github.com/opencharly/spec/storeroot"
 )
 
 // config_setup_helpers.go — pure (no host/loader/registry coupling) helpers ported VERBATIM from
@@ -698,6 +699,15 @@ func podConfigWriteSelf(r spec.PodConfigWriteRequest) (spec.PodConfigWriteReply,
 	return renderAndWritePodConfig(r)
 }
 
+// sharedSeedLockDir is the state-root lock directory for shared-volume seeding.
+func sharedSeedLockDir() (string, error) {
+	root, err := storeroot.Dir(storeroot.RootState)
+	if err != nil {
+		return "", fmt.Errorf("resolving the state root for shared-volume locks: %w", err)
+	}
+	return filepath.Join(root, "locks"), nil
+}
+
 // provisionData mirrors the former BoxConfigSetupCmd.runConfig's data-provisioning block.
 func provisionData(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, c *spec.PodConfigSetupRequest, meta *spec.BoxMetadata, imageRef string, dc *deploykit.DeployConfig, bindMounts []deploykit.ResolvedBindMount, volumes []deploykit.VolumeMount, deployVolumes []spec.DeployVolume) error {
 	dataMeta := meta
@@ -746,7 +756,11 @@ func provisionData(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntim
 	}
 
 	fmt.Fprintln(os.Stderr, "Provisioning data into volumes...")
-	seeded, err := deploykit.ProvisionData(dataEngine, dataRef, dataMeta, bindMounts, volumes, c.Box, c.Instance, mode)
+	lockDir, err := sharedSeedLockDir()
+	if err != nil {
+		return err
+	}
+	seeded, err := deploykit.ProvisionData(dataEngine, dataRef, dataMeta, bindMounts, volumes, c.Box, c.Instance, lockDir, mode)
 	if err != nil {
 		return fmt.Errorf("data provisioning: %w", err)
 	}
@@ -860,7 +874,11 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			deployVolumes = overlay.Volume
 			deploySidecarsRaw = overlay.Sidecar
 		}
-		volumes, bindMounts := deploykit.ResolveVolumeBacking(boxName, instance, meta.Volume, deployVolumes, meta.Home, rt.EncryptedStoragePath, rt.VolumesPath)
+		volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, boxName, instance, meta.Volume, deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: invalid volume placement for %s, skipping quadlet update: %v\n", key, err)
+			continue
+		}
 
 		var quadletEnvFile string
 		if overlay, ok := dc.Deploy[key]; ok && overlay.EnvFile != "" {

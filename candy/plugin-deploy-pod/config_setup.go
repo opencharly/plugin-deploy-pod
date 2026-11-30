@@ -273,7 +273,10 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 
-	volumes, bindMounts := deploykit.ResolveVolumeBacking(c.Box, c.Instance, meta.Volume, deployVolumes, meta.Home, rt.EncryptedStoragePath, rt.VolumesPath)
+	volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, c.Box, c.Instance, meta.Volume, deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+	if err != nil {
+		return err
+	}
 
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
 	// box→image naming rule (box registry → namespace defaults.registry → the box LEAF) BEFORE
