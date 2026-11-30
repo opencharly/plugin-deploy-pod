@@ -15,6 +15,7 @@ import (
 	"github.com/opencharly/sdk/buildkit"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/sdk/kit"
+	specexec "github.com/opencharly/spec/exec"
 	"github.com/opencharly/spec/shellquote"
 	"github.com/opencharly/spec/spec"
 )
@@ -49,6 +50,33 @@ import (
 // build). The container itself may run under a different engine (docker), but the image
 // synthesis + the deploy-name alias tag use podman.
 const engineBin = "podman"
+
+// resolveOverlayVenuePaths translates the overlay build's host-side paths into the parent
+// venue when a nested deployment supplies parent volumes, and is a no-op otherwise. A parent
+// volume list that does not cover the project tree is the refusal this function returns — the
+// production branch the guidance test drives.
+func resolveOverlayVenuePaths(buildContext, cfPath string, parentVolumes []spec.ParentVolume) (string, string, error) {
+	if len(parentVolumes) == 0 {
+		return buildContext, cfPath, nil
+	}
+	venuePath, ok := translateHostPathToVenue(buildContext, parentVolumes)
+	if !ok {
+		return "", "", nestedOverlayProjectNotMountedError(buildContext)
+	}
+	cfInVenue := cfPath
+	if p, ok := translateHostPathToVenue(cfPath, parentVolumes); ok {
+		cfInVenue = p
+	}
+	return venuePath, cfInVenue, nil
+}
+
+// nestedOverlayProjectNotMountedError is the actionable refusal a nested overlay build raises
+// when the project tree is not visible inside the parent venue. The guidance matches the
+// volume-sharing contract (D-VOL-1/D-VOL-2): the container path is declared by the parent's
+// LAYER, and the local entry only places the declared volume with its backing and host.
+func nestedOverlayProjectNotMountedError(buildContext string) error {
+	return fmt.Errorf("plugin-deploy-pod: nested container overlay build requires the project tree at %s to be bind-mounted into the parent venue (declare a volume with `sharing: exclusive` and `path: /workspace` in the parent's layer, place it with `volume: [{name: project, type: bind, host: %s}]` in the parent charly.yml entry, then re-run)", buildContext, buildContext)
+}
 
 // buildOverlay synthesizes the overlay Containerfile in the candy + builds the image + tags the
 // deploy-name alias. The EX-`PodDeployTarget.buildOverlay` body, byte-faithful, adapted to consume
@@ -219,20 +247,27 @@ func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBui
 
 	// Build context is the PROJECT ROOT (dg.Dir), not the overlay build dir — the emitted
 	// Containerfile has `COPY candy/<name>/ /` paths relative to the project root, same as the
-	// full build (candyCopySource). For a nested pod-in-pod overlay, translate host-side paths to
-	// venue-side paths via the parent's bind-mount volumes (the candy's served executor IS the
-	// parent venue executor for a nested overlay).
+	// full build (candyCopySource).
+	//
+	// A nested pod-in-pod overlay may receive its PARENT's bind-mount volumes, and then the
+	// context must be expressed in the parent venue's filesystem view. That translation applies
+	// only when the build actually runs IN that venue: the executor is the venue contract
+	// (spec/exec), and at `deploy add` of a child whose parent is not up yet the served executor
+	// IS the local host — whose view already has the host path. Translating there hands podman a
+	// venue path the host cannot see (measured: `context must be a directory: "/workspace"`).
 	buildContext := dg.Dir
-	cfPathInVenue := cfPath
 	venueBuildContext := buildContext
+	cfPathInVenue := cfPath
 	if len(reply.ParentVolumes) > 0 {
-		venuePath, ok := translateHostPathToVenue(buildContext, reply.ParentVolumes)
-		if !ok {
-			return "", fmt.Errorf("plugin-deploy-pod: nested container overlay build requires the project tree at %s to be bind-mounted into the parent venue (set `volumes: [{name: project, type: bind, host: %s, path: /workspace}]` on the parent charly.yml entry, then re-run)", buildContext, buildContext)
+		venue, err := exec.Venue(ctx)
+		if err != nil {
+			return "", fmt.Errorf("plugin-deploy-pod: reading the build executor's venue: %w", err)
 		}
-		venueBuildContext = venuePath
-		if cfVenue, ok := translateHostPathToVenue(cfPath, reply.ParentVolumes); ok {
-			cfPathInVenue = cfVenue
+		if venue != specexec.VenueLocal {
+			venueBuildContext, cfPathInVenue, err = resolveOverlayVenuePaths(buildContext, cfPath, reply.ParentVolumes)
+			if err != nil {
+				return "", err
+			}
 		}
 	}
 
