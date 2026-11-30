@@ -206,10 +206,10 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 
 	cliVolumes := parseVolumeFlagsCLI(volumeFlag, bind)
 	mergedVolumes := mergeVolumeConfigsLocal(deployVolumes, cliVolumes)
-	if err := deploykit.ValidateResolvedVolumes(meta.Box, box, instance, meta.Volume, mergedVolumes); err != nil {
+	volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, box, instance, meta.Volume, mergedVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+	if err != nil {
 		return nil, err
 	}
-	volumes, bindMounts := deploykit.ResolveVolumeBacking(meta.Box, box, instance, meta.Volume, mergedVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
 	// imageRef came from resolveDeployRefLocal, which already applies the box→image naming rule
 	// (registry → leaf) before the existence check — the ONE place the ref is composed. The
 	// former re-resolve-on-meta.Registry branch was a second naming rule applied after the fact.

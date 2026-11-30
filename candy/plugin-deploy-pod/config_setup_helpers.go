@@ -874,11 +874,11 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			deployVolumes = overlay.Volume
 			deploySidecarsRaw = overlay.Sidecar
 		}
-		if err := deploykit.ValidateResolvedVolumes(meta.Box, boxName, instance, meta.Volume, deployVolumes); err != nil {
+		volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, boxName, instance, meta.Volume, deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: invalid volume placement for %s, skipping quadlet update: %v\n", key, err)
 			continue
 		}
-		volumes, bindMounts := deploykit.ResolveVolumeBacking(meta.Box, boxName, instance, meta.Volume, deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
 
 		var quadletEnvFile string
 		if overlay, ok := dc.Deploy[key]; ok && overlay.EnvFile != "" {

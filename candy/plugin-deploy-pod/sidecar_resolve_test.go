@@ -6,8 +6,9 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// TestResolvedSidecarFromSpec_CopiesVolumeNameAndPath: the explicit copy keeps the name and
-// container path and leaves Sharing empty (a sidecar store is exclusive).
+// TestResolvedSidecarFromSpec_CopiesVolumeNameAndPath: the spec's resolved sidecar volume has no
+// Sharing field, so the explicit field copy is the COMPILE adaptation for the mount's new Sharing
+// field; the empty Sharing is exclusive by construction, not a stripped input.
 func TestResolvedSidecarFromSpec_CopiesVolumeNameAndPath(t *testing.T) {
 	in := spec.ResolvedSidecar{
 		Name: "tailscale",
