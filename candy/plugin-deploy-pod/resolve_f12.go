@@ -68,7 +68,7 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 	if containerRunningLocal(sel.Target, name) {
 		execEnv := append(append([]string{}, envVars...), agentFwd.Env...)
 		workDir := deploykit.ResolveWorkingDir(volumes, bindMounts, home, box, instance)
-		userNS := podUserNSFor(string(sel.Engine), len(bindMounts))
+		userNS := podUserNSFor(string(sel.Engine))
 		argv := buildExecArgs(sel.Target, name, uid, gid, userNS, command, execEnv, workDir, opts.Interactive)
 		return &spec.PodLiveStdioPlan{Script: hostAttachScript(argv, opts.WrapPTY)}, nil
 	}
@@ -195,7 +195,7 @@ func buildShellArgs(target deploykit.ContainerdTarget, imageRef string, uid, gid
 	// The workload user is the deploy's own: no charly pod runs as container root, and under
 	// keep-id that user IS the invoking host user, so the host-owned bind stays writable. The
 	// mapping is the same one the emitted unit carries (engine_ops.go, podUserNSFor).
-	userNS := podUserNSFor(engine, len(bindMounts))
+	userNS := podUserNSFor(engine)
 	user := fmt.Sprintf("%d:%d", uid, gid)
 	args := []string{
 		binary, "run", "--rm", interactiveFlag,
@@ -209,7 +209,7 @@ func buildShellArgs(target deploykit.ContainerdTarget, imageRef string, uid, gid
 	// This transient container carries the same CDI device under the same keep-id mapping as the
 	// deploy, so it needs the same devices-only spec and library binds — otherwise it dies at the
 	// stock spec's first file mount (mount_setattr EPERM, exit 126).
-	args = append(args, keepIDGPUArgs(gpu, security.Privileged, len(bindMounts))...)
+	args = append(args, keepIDGPUArgs(engine, gpu, security.Privileged)...)
 	args = append(args, deploykit.SecurityArgs(security)...)
 	for _, port := range ports {
 		args = append(args, "-p", deploykit.LocalizePort(port, bindAddr))
@@ -230,7 +230,7 @@ func buildShellArgs(target deploykit.ContainerdTarget, imageRef string, uid, gid
 	if userNS.keepID() {
 		args = append(args, fmt.Sprintf("--userns=keep-id:uid=%d,gid=%d", uid, gid))
 	}
-	args = append(args, envArgs(keepIDGPUEnv(envVars, gpu, security.Privileged, len(bindMounts)))...)
+	args = append(args, envArgs(keepIDGPUEnv(envVars, engine, gpu, security.Privileged))...)
 	args = append(args, "--entrypoint", "bash", imageRef)
 	if command != "" {
 		args = append(args, "-c", command)
