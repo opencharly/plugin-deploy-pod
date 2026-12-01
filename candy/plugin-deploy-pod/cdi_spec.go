@@ -231,13 +231,17 @@ func writeDevicesOnlyCDI() (string, []deploykit.ResolvedBindMount, error) {
 }
 
 // keepIDGPUInputs resolves what a keep-id GPU unit needs — the derived spec directory and the
-// library binds — or ("", nil) when the deploy is not in that shape or the host carries no CDI
-// spec. The ONE guard and the ONE fallback for both emitters: a unit with no CDI device, no bind
-// mount or `--privileged` keeps the host's stock spec, whose mounts apply fine under a mapping that
-// is not keep-id, and a failed derivation warns and leaves the unit exactly as it was rather than
-// making it unstartable by a flag pointing nowhere.
-func keepIDGPUInputs(gpu, privileged bool, bindMounts int) (string, []deploykit.ResolvedBindMount) {
-	if !gpu || privileged || bindMounts == 0 {
+// library binds — or ("", nil) when the deploy carries no CDI device, is `--privileged` (a
+// privileged unit takes no explicit device at all), or the engine does not map with keep-id. The
+// gate is the KEEP-ID DECISION (podUserNSFor, engine_ops.go), never a bind count: every pod with a
+// keep-id capability is keep-id now, bind or named volume, and crun cannot apply the stock CDI
+// spec's FILE MOUNTS inside a keep-id user namespace — the measured reason the derived, mounts-less
+// spec exists. A bind-only gate would leave a bind-less GPU pod on the stock spec under keep-id,
+// the one combination the derivation exists to avoid; an engine without keep-id keeps the stock
+// spec, whose mounts apply fine under its own mapping. A failed derivation warns and leaves the
+// unit exactly as it was rather than making it unstartable by a flag pointing nowhere.
+func keepIDGPUInputs(engine string, gpu, privileged bool) (string, []deploykit.ResolvedBindMount) {
+	if !gpu || privileged || !podUserNSFor(engine).keepID() {
 		return "", nil
 	}
 	dir, libs, err := writeDevicesOnlyCDI()
@@ -250,8 +254,8 @@ func keepIDGPUInputs(gpu, privileged bool, bindMounts int) (string, []deploykit.
 
 // applyKeepIDGPU appends the derived spec directory, the library binds and the loader path to a
 // quadlet config.
-func applyKeepIDGPU(cfg *deploykit.QuadletConfig, privileged bool) {
-	dir, libs := keepIDGPUInputs(cfg.GPU, privileged, len(cfg.BindMounts))
+func applyKeepIDGPU(cfg *deploykit.QuadletConfig, engine string, privileged bool) {
+	dir, libs := keepIDGPUInputs(engine, cfg.GPU, privileged)
 	if dir == "" {
 		return
 	}
@@ -312,8 +316,8 @@ func prependLibraryPath(env []string, dirs []string) []string {
 }
 
 // keepIDGPUEnv is the env twin of keepIDGPUArgs: the loader path the derived binds need.
-func keepIDGPUEnv(env []string, gpu, privileged bool, bindMounts int) []string {
-	dir, libs := keepIDGPUInputs(gpu, privileged, bindMounts)
+func keepIDGPUEnv(env []string, engine string, gpu, privileged bool) []string {
+	dir, libs := keepIDGPUInputs(engine, gpu, privileged)
 	if dir == "" {
 		return env
 	}
@@ -322,8 +326,8 @@ func keepIDGPUEnv(env []string, gpu, privileged bool, bindMounts int) []string {
 
 // keepIDGPUArgs is the argv twin of applyKeepIDGPU for the direct/systemd-unit launch and the
 // transient `charly shell` container, which carries the same device and the same keep-id mapping.
-func keepIDGPUArgs(gpu, privileged bool, bindMounts int) []string {
-	dir, libs := keepIDGPUInputs(gpu, privileged, bindMounts)
+func keepIDGPUArgs(engine string, gpu, privileged bool) []string {
+	dir, libs := keepIDGPUInputs(engine, gpu, privileged)
 	if dir == "" {
 		return nil
 	}

@@ -61,7 +61,7 @@ func TestKeepIDGPUInputsReachEveryEmitter(t *testing.T) {
 		BoxName: "box", Instance: "inst", ImageRef: "img", UID: 1000, GID: 1000,
 		BindMounts: binds, GPU: true,
 	}
-	applyKeepIDGPU(&qcfg, false)
+	applyKeepIDGPU(&qcfg, "podman", false)
 	if len(qcfg.PodmanArgs) == 0 || qcfg.PodmanArgs[0] != "--cdi-spec-dir" {
 		t.Errorf("quadlet config PodmanArgs = %v, want --cdi-spec-dir", qcfg.PodmanArgs)
 	}
@@ -113,9 +113,25 @@ func TestKeepIDGPUInputsReachEveryEmitter(t *testing.T) {
 
 	// The control: no GPU device means the stock spec stays, and nothing is added.
 	noGPU := deploykit.QuadletConfig{BoxName: "box", ImageRef: "img", UID: 1000, GID: 1000, BindMounts: binds}
-	applyKeepIDGPU(&noGPU, false)
+	applyKeepIDGPU(&noGPU, "podman", false)
 	if len(noGPU.PodmanArgs) != 0 || len(noGPU.BindMounts) != 1 {
 		t.Errorf("a non-GPU unit must be left untouched: args=%v binds=%+v", noGPU.PodmanArgs, noGPU.BindMounts)
+	}
+
+	// The gate is the keep-id DECISION, not a bind count (opencharly/sdk#672): a bind-less podman GPU
+	// unit is keep-id, so it needs the derived spec exactly as a bound one does.
+	bindless := deploykit.QuadletConfig{BoxName: "box", Instance: "inst", ImageRef: "img", UID: 1000, GID: 1000, GPU: true}
+	applyKeepIDGPU(&bindless, "podman", false)
+	if !hasFlagName(bindless.PodmanArgs, "--cdi-spec-dir") {
+		t.Errorf("a bind-less podman GPU unit must get the derived spec: args=%v", bindless.PodmanArgs)
+	}
+
+	// An engine without keep-id keeps the stock spec even with binds — its mounts apply under its
+	// own mapping, and --cdi-spec-dir is not its flag.
+	docker := deploykit.QuadletConfig{BoxName: "box", Instance: "inst", ImageRef: "img", UID: 1000, GID: 1000, BindMounts: binds, GPU: true}
+	applyKeepIDGPU(&docker, "docker", false)
+	if len(docker.PodmanArgs) != 0 || len(docker.BindMounts) != 1 {
+		t.Errorf("a non-keep-id engine must keep the stock spec: args=%v binds=%+v", docker.PodmanArgs, docker.BindMounts)
 	}
 }
 

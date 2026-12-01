@@ -307,19 +307,20 @@ func podGPUArgs(engine string, gpu, privileged bool) []string {
 	return kit.GPURunArgs(engine)
 }
 
-// podUserNSFor decides the mapping from the RESOLVED deploy (does it carry a CDI device? does it
-// have a host-owned bind mount?) and the engine's capability facts — never from an engine name and
-// never from a second hand-maintained list of "GPU deploys".
+// podUserNSFor is the pod's user-namespace shape, and the law is one sentence: a pod runs as the
+// invoking user, so every byte it writes — through a bind OR a named volume — lands with the LOCAL
+// USER's uid.
 //
-// keep-id exists to make a host-owned bind writable, so it is only ever in play when a bind mount
-// exists; a deploy with no bind mount keeps the mapping it has today (measured: `--device` alone
-// starts, and the CDI mounts apply fine under the default mapping). Neither the device nor
-// privilege changes this: a CDI device rides a keep-id unit once the engine is pointed at a
-// devices-only spec (cdi_spec.go), and a privileged unit takes no explicit device at all.
-func podUserNSFor(engine string, bindMounts int) podUserNS {
-	if bindMounts == 0 {
-		return userNSImageOwn
-	}
+// It is deliberately NOT gated on bind mounts any more. A pod with only named volumes used to take
+// the image-own mapping, and the engine's default userns then wrote its volumes as a SUBUID:
+// measured, a file created by container uid 1000 appeared on the host as 100999 — data owned by no
+// account the operator uses, and the exact shape behind the unwritable shared store this cutover
+// chased (opencharly/plugin-deploy-pod#123). Under keep-id the same write lands as host 1000
+// (measured). A bind-only gate was a bind-only observation of a rule that is general.
+//
+// Image-own remains for an engine whose capability row declares no keep-id spelling
+// (containerd/nerdctl), where the mapping is not ours to choose.
+func podUserNSFor(engine string) podUserNS {
 	c, ok := container.EngineCapabilityFor(engine)
 	if !ok || !c.SupportsUsernsKeepID || c.UsernsKeepIDArg == "" {
 		return userNSImageOwn

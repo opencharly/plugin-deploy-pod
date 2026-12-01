@@ -112,17 +112,21 @@ func TestBuildShellArgsWithGPU(t *testing.T) {
 }
 
 func TestBuildShellArgsWithGPUPodman(t *testing.T) {
+	// A bind-less podman GPU shell is keep-id, so it carries the derived devices-only spec and the
+	// read-only library binds (opencharly/sdk#672): the stock spec's file mounts fail under keep-id.
+	installCDIFixture(t)
 	args := buildShellArgs(targetForTest(t, "podman"), "ghcr.io/opencharly/ollama:latest", 1000, 1000, nil, nil, nil, true, "", "127.0.0.1", nil, spec.SecurityConfig{}, "/workspace", true)
-	want := []string{
-		"podman", "run", "--rm", "-it",
-		"-w", "/workspace",
-		"--user", "1000:1000",
-		"--device", "nvidia.com/gpu=all",
-		"--entrypoint", "bash",
-		"ghcr.io/opencharly/ollama:latest",
+	if !hasFlagValue(args, "--device", "nvidia.com/gpu=all") {
+		t.Errorf("buildShellArgs(podman+gpu) = %q, want --device nvidia.com/gpu=all", args)
 	}
-	if !reflect.DeepEqual(args, want) {
-		t.Errorf("buildShellArgs(podman+gpu) =\n  %v\nwant\n  %v", args, want)
+	if !slices.Contains(args, "--userns=keep-id:uid=1000,gid=1000") {
+		t.Errorf("buildShellArgs(podman+gpu) = %q, want the keep-id mapping", args)
+	}
+	if !hasFlagName(args, "--cdi-spec-dir") {
+		t.Errorf("buildShellArgs(podman+gpu) = %q, want --cdi-spec-dir (bind-less keep-id needs the derived spec)", args)
+	}
+	if !hasReadOnlyBind(args) {
+		t.Errorf("buildShellArgs(podman+gpu) = %q, want a read-only library bind", args)
 	}
 }
 

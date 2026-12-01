@@ -600,10 +600,10 @@ func directRunArgs(qcfg deploykit.QuadletConfig, bindMounts []deploykit.Resolved
 		Image: qcfg.ImageRef, Name: name, Network: network,
 		Hostname: name, Restart: "always",
 		Detach: true,
-		UserNS: podUserNSFor(string(sel.Engine), len(bindMounts)),
+		UserNS: podUserNSFor(string(sel.Engine)),
 		// The direct launch carries the same CDI device under the same keep-id mapping, so it needs
 		// the derived devices-only spec and the read-only library binds (cdi_spec.go).
-		ExtraArgs: keepIDGPUArgs(qcfg.GPU, qcfg.Security.Privileged, len(bindMounts)),
+		ExtraArgs: keepIDGPUArgs(string(sel.Engine), qcfg.GPU, qcfg.Security.Privileged),
 		UID:       qcfg.UID, GID: qcfg.GID,
 		// The GPU fact reaches the launch here as it does in every other emitter: without it the
 		// direct-mode argv carried no device while the deploy's own config said it had one, so
@@ -612,7 +612,7 @@ func directRunArgs(qcfg deploykit.QuadletConfig, bindMounts []deploykit.Resolved
 		GPU:        qcfg.GPU,
 		Ports:      localizedPorts(qcfg.Ports, qcfg.BindAddress),
 		Volumes:    volumeArgs(qcfg.Volumes, bindMounts),
-		Env:        keepIDGPUEnv(qcfg.Env, qcfg.GPU, qcfg.Security.Privileged, len(bindMounts)),
+		Env:        keepIDGPUEnv(qcfg.Env, string(sel.Engine), qcfg.GPU, qcfg.Security.Privileged),
 		EnvFiles:   envFiles(qcfg.EnvFile),
 		Security:   qcfg.Security,
 		Entrypoint: qcfg.Entrypoint,
@@ -949,7 +949,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			EncryptedMounts: deploykit.HasEncryptedBindMounts(bindMounts), KeyringBackend: isKeyring,
 			PodName: podName, Sidecar: resolvedSidecars,
 		}
-		applyKeepIDGPU(&qcfg, security.Privileged)
+		applyKeepIDGPU(&qcfg, string(updateSel.Engine), security.Privileged)
 		if quadletEnvFile != "" {
 			qcfg.Env = append([]string{}, globalEnv...)
 			qcfg.Env = appendAutoDetectedEnv(qcfg.Env, detected)
@@ -1182,15 +1182,15 @@ func buildStartArgs(sel podSelection, imageRef string, uid, gid int, ports []str
 		Image: imageRef, Name: name, Network: net,
 		WorkingDir: workingDir, Hostname: name,
 		Detach: true, Remove: true,
-		UserNS: podUserNSFor(string(sel.Engine), len(bindMounts)),
+		UserNS: podUserNSFor(string(sel.Engine)),
 		UID:    uid, GID: gid,
 		Ports:      localizedPorts(ports, bindAddr),
 		Volumes:    volumeArgs(volumes, bindMounts),
-		Env:        keepIDGPUEnv(envVars, gpu, security.Privileged, len(bindMounts)),
+		Env:        keepIDGPUEnv(envVars, string(sel.Engine), gpu, security.Privileged),
 		Security:   security,
 		GPU:        gpu,
 		Entrypoint: entrypoint,
-		ExtraArgs:  keepIDGPUArgs(gpu, security.Privileged, len(bindMounts)),
+		ExtraArgs:  keepIDGPUArgs(string(sel.Engine), gpu, security.Privileged),
 	})
 	return argv, err
 }
