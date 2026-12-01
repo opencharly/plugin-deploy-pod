@@ -864,6 +864,13 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 		// never-failing detectDevices helper matches that (a probe miss degrades to zero devices
 		// + a stderr note, never aborts the batch).
 		detected := detectDevices(ctx, ex, false, "")
+		// The same D-HW-6 preflight as runConfig: this batch re-emits every deployed unit, so a
+		// GPU unit it writes on podman 6.2.0 would fail at its first start. The batch skips the
+		// deploy with a warning rather than aborting the other deploys.
+		if err := runCDIKeepIDPreflight(ctx, ex, string(updateSel.Engine), detected.GPU); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %s, skipping quadlet update: %v\n", key, err)
+			continue
+		}
 
 		var deployVolumes []spec.DeployVolume
 		var deploySidecarsRaw map[string]json.RawMessage
