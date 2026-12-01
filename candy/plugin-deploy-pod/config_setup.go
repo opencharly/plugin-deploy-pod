@@ -207,6 +207,9 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// passed NO engine (only NoAutoDetect), so the ensure-cdi leg never fired at config time —
 	// preserved exactly.
 	detected := detectDevices(ctx, ex, c.NoAutoDetect, "")
+	if err := runCDIKeepIDPreflight(ctx, ex, string(sel.Engine), detected.GPU); err != nil {
+		return err
+	}
 
 	deployBoxName, imageRef, err := resolveDeployRef(ctx, ex, c)
 	if err != nil {
@@ -452,10 +455,6 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		EncryptedMounts: deploykit.HasEncryptedBindMounts(bindMounts), KeyringBackend: isKeyring,
 		PodName: podName, Sidecar: resolvedSidecars,
 	}
-	// A keep-id GPU unit needs the derived devices-only CDI spec and the driver-library binds; a
-	// no-op for every other shape (cdi_spec.go).
-	applyKeepIDGPU(&qcfg, string(sel.Engine), security.Privileged)
-
 	if quadletEnvFile != "" {
 		qcfg.Env = append([]string{}, globalEnv...)
 		qcfg.Env = append(qcfg.Env, c.Env...)

@@ -150,7 +150,7 @@ func TestVolumeRootReconcileArgsIsShellSafe(t *testing.T) {
 // output. Nothing is left to drift.
 //
 // The GPU rows are the non-root half: a deploy that carries the CDI device emits keep-id from EVERY
-// emitter — the device rides keep-id with a devices-only CDI spec, so the volume root reconcile
+// emitter — the device rides keep-id through the stock CDI spec, so the volume root reconcile
 // still applies.
 func TestVolumeRootKeepIDCoversEveryEmitter(t *testing.T) {
 	for _, tc := range []struct {
@@ -230,7 +230,7 @@ func TestVolumeRootKeepIDCoversEveryEmitter(t *testing.T) {
 			}
 			// And a deploy that carries the CDI device is emitted WITH the keep-id mapping by
 			// EVERY emitter: no charly pod runs as container root, and the device rides keep-id
-			// once the engine is pointed at a devices-only spec (cdi_spec.go).
+			// through the engine's stock CDI spec.
 			if tc.gpu && !tc.priv && tc.binds > 0 {
 				for _, e := range []struct {
 					name string

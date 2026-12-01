@@ -290,8 +290,8 @@ const (
 	// There is no container-root arm: **no charly pod runs as container root** (D-HW-10 — a
 	// deployment is rootless unless its stack declares `privilege: rootful`, and a bind mount is
 	// not such a need). `userns=host` with `--user 0:0` was the old answer for a CDI device plus a
-	// host-owned bind; keep-id as the image user is the answer, and the device rides it with a
-	// devices-only CDI spec (cdi_spec.go).
+	// host-owned bind; keep-id as the image user is the answer, and the device rides it through
+	// the engine's stock CDI spec (opencharly/plugin-deploy-pod#127).
 )
 
 // keepID reports whether this mapping is the keep-id one.

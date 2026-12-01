@@ -601,10 +601,7 @@ func directRunArgs(qcfg deploykit.QuadletConfig, bindMounts []deploykit.Resolved
 		Hostname: name, Restart: "always",
 		Detach: true,
 		UserNS: podUserNSFor(string(sel.Engine)),
-		// The direct launch carries the same CDI device under the same keep-id mapping, so it needs
-		// the derived devices-only spec and the read-only library binds (cdi_spec.go).
-		ExtraArgs: keepIDGPUArgs(string(sel.Engine), qcfg.GPU, qcfg.Security.Privileged),
-		UID:       qcfg.UID, GID: qcfg.GID,
+		UID:    qcfg.UID, GID: qcfg.GID,
 		// The GPU fact reaches the launch here as it does in every other emitter: without it the
 		// direct-mode argv carried no device while the deploy's own config said it had one, so
 		// the user-namespace rule above would have been decided over a device that was never
@@ -612,7 +609,7 @@ func directRunArgs(qcfg deploykit.QuadletConfig, bindMounts []deploykit.Resolved
 		GPU:        qcfg.GPU,
 		Ports:      localizedPorts(qcfg.Ports, qcfg.BindAddress),
 		Volumes:    volumeArgs(qcfg.Volumes, bindMounts),
-		Env:        keepIDGPUEnv(qcfg.Env, string(sel.Engine), qcfg.GPU, qcfg.Security.Privileged),
+		Env:        qcfg.Env,
 		EnvFiles:   envFiles(qcfg.EnvFile),
 		Security:   qcfg.Security,
 		Entrypoint: qcfg.Entrypoint,
@@ -949,7 +946,6 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			EncryptedMounts: deploykit.HasEncryptedBindMounts(bindMounts), KeyringBackend: isKeyring,
 			PodName: podName, Sidecar: resolvedSidecars,
 		}
-		applyKeepIDGPU(&qcfg, string(updateSel.Engine), security.Privileged)
 		if quadletEnvFile != "" {
 			qcfg.Env = append([]string{}, globalEnv...)
 			qcfg.Env = appendAutoDetectedEnv(qcfg.Env, detected)
@@ -1186,11 +1182,10 @@ func buildStartArgs(sel podSelection, imageRef string, uid, gid int, ports []str
 		UID:    uid, GID: gid,
 		Ports:      localizedPorts(ports, bindAddr),
 		Volumes:    volumeArgs(volumes, bindMounts),
-		Env:        keepIDGPUEnv(envVars, string(sel.Engine), gpu, security.Privileged),
+		Env:        envVars,
 		Security:   security,
 		GPU:        gpu,
 		Entrypoint: entrypoint,
-		ExtraArgs:  keepIDGPUArgs(string(sel.Engine), gpu, security.Privileged),
 	})
 	return argv, err
 }

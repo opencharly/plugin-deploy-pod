@@ -323,8 +323,7 @@ func TestPodUserNS_KeepIDIsTheCapabilityFact(t *testing.T) {
 
 // TestPodUserNS_CDIDeviceRidesKeepID is the rule: **no charly pod runs as container root**, and a
 // CDI device does not change that. A unit with a bind mount runs keep-id as the deploy's own user;
-// the device rides it once the engine is pointed at a devices-only CDI spec (cdi_spec.go), which the
-// emitter does whenever the host carries a spec.
+// the device rides it through the engine's own stock CDI spec (opencharly/plugin-deploy-pod#127).
 //
 // The assertion is on the argv the emitters really produce, not only on the predicate, so a call
 // site that forgets to consult it fails here.
@@ -350,9 +349,8 @@ func TestPodUserNS_CDIDeviceRidesKeepID(t *testing.T) {
 	shellArgv := buildShellArgs(sel.Target, "img", 1000, 1000, nil, nil, bindMounts, true,
 		"", "", nil, spec.SecurityConfig{}, "/", true)
 	assertKeepIDArgv(t, "buildShellArgs", shellArgv)
-	// The devices-only spec and the library binds are asserted hermetically, for all three argv
-	// builders and the quadlet config, by TestKeepIDGPUInputsReachEveryEmitter (a temp CDI spec) —
-	// this test must not depend on the host having one.
+	// That every emitter uses the engine's STOCK CDI spec (no derived spec, no library binds, no
+	// loader path, no versioned driver path) is asserted by TestGPUEmittersUseTheStockCDISpec.
 
 	execArgv := buildExecArgs(sel.Target, "charly-ctr", 1000, 1000, userNSKeepID, "", nil, "/", true)
 	if !hasFlagValue(execArgv, "--user", "1000:1000") {
