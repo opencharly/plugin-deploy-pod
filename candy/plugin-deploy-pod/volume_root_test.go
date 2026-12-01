@@ -43,7 +43,7 @@ func hasToken(args []string, tok string) bool {
 func TestVolumeRootReconcileArgs(t *testing.T) {
 	vol := deploykit.VolumeMount{VolumeName: "charly-githubrunner-state", ContainerPath: "/home/user/actions-runner"}
 
-	args := volumeRootReconcileArgs("podman", "charly-runner:2026.278.2123", 1000, 1000, vol.VolumeName)
+	args := volumeRootReconcileArgs("podman", "charly-runner:2026.278.2123", "1000:1000", vol.VolumeName)
 
 	want := []string{
 		"podman", "run", "--rm",
@@ -90,7 +90,7 @@ func TestVolumeRootReconcileArgs(t *testing.T) {
 	}
 
 	// A non-root runtime user gets its own ids, not a hardcoded 1000:1000.
-	other := volumeRootReconcileArgs("docker", "img", 1001, 1002, "v")
+	other := volumeRootReconcileArgs("docker", "img", "1001:1002", "v")
 	if got := other[0]; got != "docker" {
 		t.Errorf("engine binary: got %q, want %q", got, "docker")
 	}
@@ -115,7 +115,7 @@ func TestVolumeRootReconcileArgsIsShellSafe(t *testing.T) {
 	}
 	for _, cpath := range payloads {
 		vol := deploykit.VolumeMount{VolumeName: "charly-x-state", ContainerPath: cpath}
-		args := volumeRootReconcileArgs("podman", "img:tag", 1000, 1000, vol.VolumeName)
+		args := volumeRootReconcileArgs("podman", "img:tag", "1000:1000", vol.VolumeName)
 
 		for i, a := range args {
 			if strings.Contains(a, cpath) {
@@ -250,15 +250,32 @@ func TestVolumeRootKeepIDCoversEveryEmitter(t *testing.T) {
 	}
 }
 
-// TestReconcileNamedVolumeRootsSkips pins the two no-op cases. A nil executor is the proof that
-// nothing runs: any attempt to exec a command on it would panic instead of returning nil.
-func TestReconcileNamedVolumeRootsSkips(t *testing.T) {
-	vols := []deploykit.VolumeMount{{VolumeName: "charly-x-state", ContainerPath: "/p"}}
+// TestReconcileNamedVolumeRoots pins the two arms. A deploy WITH named volumes reconciles every one,
+// to the owner its user namespace needs: `uid:gid` for a default userns, `0:0` for keep-id (measured:
+// a keep-id container maps its runtime uid to the parent namespace's 0, so `1000:1000` landed on host
+// 101000 and the container could not write, while `0:0` landed on its own uid and it wrote —
+// plugin-deploy-pod#123). A deploy with no named volumes runs nothing; a nil venue is the proof that
+// nothing runs, because any exec would panic.
+func TestReconcileNamedVolumeRoots(t *testing.T) {
+	vols := []deploykit.VolumeMount{{VolumeName: "charly-shared-app-models", ContainerPath: "/m"}}
 
-	if err := reconcileNamedVolumeRoots(context.Background(), nil, "podman", true, 1000, 1000, "img", vols); err != nil {
-		t.Errorf("keep-id deploys must not be reconciled: %v", err)
+	keepIDVenue := &recordingVenue{}
+	if err := reconcileNamedVolumeRoots(context.Background(), keepIDVenue, "podman", true, 1000, 1000, "img", vols); err != nil {
+		t.Fatalf("keep-id reconcile: %v", err)
 	}
-	if err := reconcileNamedVolumeRoots(context.Background(), nil, "podman", false, 1000, 1000, "img", nil); err != nil {
+	if len(keepIDVenue.calls) != 1 || !strings.Contains(keepIDVenue.calls[0], "'0:0'") {
+		t.Errorf("a keep-id deploy must chown 0:0, got %q", keepIDVenue.calls)
+	}
+
+	defaultVenue := &recordingVenue{}
+	if err := reconcileNamedVolumeRoots(context.Background(), defaultVenue, "podman", false, 1000, 1000, "img", vols); err != nil {
+		t.Fatalf("default reconcile: %v", err)
+	}
+	if len(defaultVenue.calls) != 1 || !strings.Contains(defaultVenue.calls[0], "'1000:1000'") {
+		t.Errorf("a default-userns deploy must chown uid:gid, got %q", defaultVenue.calls)
+	}
+
+	if err := reconcileNamedVolumeRoots(context.Background(), nil, "podman", true, 1000, 1000, "img", nil); err != nil {
 		t.Errorf("a deploy with no named volumes must run nothing: %v", err)
 	}
 }

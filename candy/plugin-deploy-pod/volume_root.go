@@ -24,7 +24,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/sdk/kit"
 )
@@ -78,14 +77,40 @@ func volumeRootKeepID(engine string, bindMounts int) bool {
 //
 // The one requirement on the image is therefore a `chown` — a POSIX utility present in every
 // standard distribution image and in BusyBox. No shell and no GNU `--reference` are needed.
-func volumeRootReconcileArgs(engine, imageRef string, uid, gid int, volumeName string) []string {
+func volumeRootReconcileArgs(engine, imageRef, owner, volumeName string) []string {
 	return []string{
 		kit.EngineBinary(engine), "run", "--rm",
 		"--user", "0",
 		"-v", volumeName + ":" + volumeRootScratchPath,
 		"--entrypoint", "chown",
-		imageRef, fmt.Sprintf("%d:%d", uid, gid), volumeRootScratchPath,
+		imageRef, owner, volumeRootScratchPath,
 	}
+}
+
+// volumeRootOwner is the `chown` target for a deploy's named-volume roots, and the two arms differ
+// because the two user-namespace mappings differ — MEASURED, not inferred.
+//
+// A DEFAULT-userns deploy maps container uid N to the parent namespace's N (the rootless mapping
+// places container 0 at host 100000), so `chown <uid>:<gid>` gives the runtime user its roots.
+//
+// A KEEP-ID deploy maps the INVOKING USER to container 0 and shifts the rest by one in the parent:
+// the uid_map inside a keep-id container read
+//
+//	   0          1       1000
+//	1000          0          1
+//	1001       1001      64536
+//
+// so container uid 1000 IS the parent namespace's uid 0. Chowning `1000:1000` from the reconcile
+// container (which runs `--user 0` in the DEFAULT namespace) therefore lands on host 101000 — the
+// keep-id container saw it as uid 999 and could NOT write (`touch: Permission denied`) — while
+// `0:0` lands on host 100000, the keep-id user's own uid, and the container wrote. A SHARED volume
+// makes this reachable: whichever deployment created it first decided the owner, and a root-running
+// one leaves it unwritable for every keep-id deployment of the box (plugin-deploy-pod#123).
+func volumeRootOwner(keepID bool, uid, gid int) string {
+	if keepID {
+		return "0:0"
+	}
+	return fmt.Sprintf("%d:%d", uid, gid)
 }
 
 // reconcileNamedVolumeRoots gives every named volume of this deploy a root directory owned by the
@@ -101,12 +126,13 @@ func volumeRootReconcileArgs(engine, imageRef string, uid, gid int, volumeName s
 // established is the honest outcome; the requirement it states (a POSIX `chown` in the image) is
 // smaller than the one the alternative would need, since it asks for neither a shell nor a GNU
 // `chown`.
-func reconcileNamedVolumeRoots(ctx context.Context, ex *sdk.Executor, engine string, keepID bool, uid, gid int, imageRef string, volumes []deploykit.VolumeMount) error {
-	if keepID || len(volumes) == 0 {
+func reconcileNamedVolumeRoots(ctx context.Context, ex venueExecutor, engine string, keepID bool, uid, gid int, imageRef string, volumes []deploykit.VolumeMount) error {
+	if len(volumes) == 0 {
 		return nil
 	}
+	owner := volumeRootOwner(keepID, uid, gid)
 	for _, vol := range volumes {
-		argv := volumeRootReconcileArgs(engine, imageRef, uid, gid, vol.VolumeName)
+		argv := volumeRootReconcileArgs(engine, imageRef, owner, vol.VolumeName)
 		if err := venueRun(ctx, ex, shellJoin(argv), "reconcile volume root", vol.VolumeName); err != nil {
 			return err
 		}
