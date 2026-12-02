@@ -20,6 +20,8 @@ import (
 // ensureStub answers build:ensure and records, for each call, whether the overlay build dir already
 // existed — the measured ordering defect is an ensure that prunes the dir created before it.
 type ensureStub struct {
+	// Embedded so every RPC this test does not implement panics on use (nil interface).
+	pb.ExecutorServiceClient
 	deploy  string
 	refs    []string
 	dirSeen []bool

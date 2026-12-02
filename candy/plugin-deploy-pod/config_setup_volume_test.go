@@ -201,9 +201,9 @@ func TestResolveDeployVolumes_AlreadyCheckedVolumeLessSkipsProjectLookup(t *test
 	c := &spec.PodConfigSetupRequest{Box: "preempt-vm-taker", Instance: ""}
 	dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{
 		// Already checked once (the project genuinely declares nothing for this key) AND
-		// carries an unrelated ResolvedPort from an earlier Setup stage — VolumeProjectChecked
-		// is the ONLY signal that must gate the fallback, not the port field's presence.
-		spec.DeployKey("preempt-vm-taker", ""): {ResolvedPort: []string{"8080:8080"}, VolumeProjectChecked: true},
+		// carries an unrelated publication record from an earlier Setup stage — VolumeProjectChecked
+		// is the ONLY signal that must gate the fallback, not the record's presence.
+		spec.DeployKey("preempt-vm-taker", ""): {Publication: map[string]spec.PublicationRecord{"web": {Address: "127.0.0.1", Port: 48080, Mode: "derived"}}, VolumeProjectChecked: true},
 	}}
 
 	got, err := resolveDeployVolumes(context.Background(), ex, c, &dc)
@@ -226,14 +226,14 @@ func TestResolveDeployVolumes_AlreadyCheckedVolumeLessSkipsProjectLookup(t *test
 
 // TestResolveDeployVolumes_PortedDeployProjectVolumeAppliedOnFirstConfig is the round-3 BLOCKING
 // regression test (RCA'd 2026-07-24, team-lead): config_setup.go's port-resolution block runs
-// BEFORE resolveDeployVolumes and writes dc.Deploy[key] (ResolvedPort) the moment a deploy has
-// ANY container port — on the FIRST config of a PORTED deploy this creates an overlay entry with
+// BEFORE resolveDeployVolumes and writes dc.Deploy[key] (its realized Publication) the moment a
+// deploy publishes ANY endpoint — on the FIRST config of a PORTED deploy this creates an overlay entry with
 // VolumeProjectChecked still false (never explicitly set). The round-2 fix's `!ok` discriminator
 // treated that entry as "already configured" and skipped the project fallback, silently DROPPING
 // a genuine project-declared volume on exactly the scenario #183 exists to fix. This test FAILS
 // on that shape (302fcbe/392fcbe's `!ok` gate) and PASSES once the gate is VolumeProjectChecked
 // instead: the project fallback must still fire, find the volume, apply it, mark
-// VolumeProjectChecked true, and leave the pre-existing ResolvedPort untouched.
+// VolumeProjectChecked true, and leave the pre-existing Publication untouched.
 func TestResolveDeployVolumes_PortedDeployProjectVolumeAppliedOnFirstConfig(t *testing.T) {
 	stub := &projectVolumeStub{vols: []spec.DeployVolume{{Name: "enc-data", Type: "encrypted"}}}
 	stub.install(t)
@@ -247,7 +247,7 @@ func TestResolveDeployVolumes_PortedDeployProjectVolumeAppliedOnFirstConfig(t *t
 		// Simulates the port-resolution block's write, which runs BEFORE resolveDeployVolumes
 		// in the real config_setup.go sequence: the key exists, VolumeProjectChecked is the
 		// zero value (never set), Volume is empty.
-		key: {ResolvedPort: []string{"8080:8080"}},
+		key: {Publication: map[string]spec.PublicationRecord{"web": {Address: "127.0.0.1", Port: 48080, Mode: "derived"}}},
 	}}
 	// That write is now a locked read-modify-write against the OVERLAY, so the fake on-disk
 	// overlay must carry it too — otherwise the volume persist merges onto an empty file and the
@@ -271,8 +271,8 @@ func TestResolveDeployVolumes_PortedDeployProjectVolumeAppliedOnFirstConfig(t *t
 	if !entry.VolumeProjectChecked {
 		t.Error("VolumeProjectChecked not set after the project consult")
 	}
-	if len(entry.ResolvedPort) != 1 || entry.ResolvedPort[0] != "8080:8080" {
-		t.Errorf("entry.ResolvedPort = %v, want the pre-existing resolved port left untouched", entry.ResolvedPort)
+	if entry.Publication["web"].Port != 48080 {
+		t.Errorf("entry.Publication = %v, want the pre-existing publication left untouched", entry.Publication)
 	}
 	if !saveStub.called {
 		t.Error("resolveDeployVolumes() did not call saveDeploy — the project-declared volume must be persisted")
@@ -372,7 +372,7 @@ func TestResolveDeployVolumes_ProjectHostBuildErrorPropagates(t *testing.T) {
 // INTEGRATION-level regression test team-lead required (R7: unit tests never substitute for
 // runtime verification) — it drives the ACTUAL two-stage sequence config_setup.go's runConfig
 // executes for a ported deploy, in the SAME order: the port-resolution block (config_setup.go,
-// via kit.ResolveDeployPorts) runs FIRST against a fresh dc, exactly as it does for any deploy
+// via deploykit.ResolveDeployPublications) runs FIRST against a fresh dc, exactly as it does for any deploy
 // declaring container ports, THEN resolveDeployVolumes runs against the SAME dc pointer. Every
 // existing TestResolveDeployVolumes_* test calls resolveDeployVolumes in ISOLATION and so could
 // never observe this ordering hazard (the round-3 bug team-lead found): the port block silently
@@ -392,10 +392,10 @@ func TestConfigFlow_PortResolutionThenResolveDeployVolumes_ProjectVolumeStillApp
 	// --- Stage 1: run config_setup.go's port-resolution block (runConfig, the lines immediately
 	// preceding the resolveDeployVolumes call) through its ACTUAL function, against a brand-new
 	// (nil) dc — the exact state a deploy's FIRST-EVER `charly config` starts from. Driving the
-	// real resolveDeployPorts rather than an inline replica keeps this integration test honest now
-	// that the write is a locked read-modify-write against the overlay. ---
-	if err := resolveDeployPorts(context.Background(), ex, &dc, key, &spec.BoxMetadata{Port: []string{"8080:8080"}}); err != nil {
-		t.Fatalf("resolveDeployPorts() error = %v", err)
+	// real resolveDeployPublications rather than an inline replica keeps this integration test
+	// honest now that the write is a locked read-modify-write against the overlay. ---
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Transport: "tcp"}}}, nil); err != nil {
+		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	// Confirm stage 1 alone already reproduces the hazard's precondition: the overlay key now
 	// exists, with an empty Volume and VolumeProjectChecked unset.
@@ -403,8 +403,8 @@ func TestConfigFlow_PortResolutionThenResolveDeployVolumes_ProjectVolumeStillApp
 	if !ok {
 		t.Fatal("port-resolution block did not create the overlay entry — test setup is wrong")
 	}
-	if len(preVolumeEntry.ResolvedPort) == 0 {
-		t.Fatal("port-resolution block did not resolve a port — test setup is wrong")
+	if len(preVolumeEntry.Publication) == 0 {
+		t.Fatal("publication block did not record a publication — test setup is wrong")
 	}
 	if preVolumeEntry.VolumeProjectChecked {
 		t.Fatal("VolumeProjectChecked already true before resolveDeployVolumes ran — test setup is wrong")
@@ -428,8 +428,8 @@ func TestConfigFlow_PortResolutionThenResolveDeployVolumes_ProjectVolumeStillApp
 	if !postEntry.VolumeProjectChecked {
 		t.Error("VolumeProjectChecked not set after resolveDeployVolumes")
 	}
-	if len(postEntry.ResolvedPort) != 1 || postEntry.ResolvedPort[0] != preVolumeEntry.ResolvedPort[0] {
-		t.Errorf("entry.ResolvedPort = %v, want stage 1's resolved port (%v) preserved", postEntry.ResolvedPort, preVolumeEntry.ResolvedPort)
+	if postEntry.Publication["web"] != preVolumeEntry.Publication["web"] {
+		t.Errorf("entry.Publication = %v, want stage 1's publication (%v) preserved", postEntry.Publication, preVolumeEntry.Publication)
 	}
 	if !saveStub.called {
 		t.Error("resolveDeployVolumes() did not call saveDeploy — the project-declared volume must be persisted after the port block ran")

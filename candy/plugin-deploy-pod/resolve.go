@@ -251,7 +251,6 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 	}
 
 	uid, gid, home := meta.UID, meta.GID, meta.Home
-	ports := meta.Port
 	security := meta.Security
 	network := meta.Network
 	entrypoint := kit.ResolveEntrypointFromMeta(meta)
@@ -289,15 +288,22 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 		return nil, podSelection{}, netErr
 	}
 
-	if len(opts.Port) > 0 {
-		ports, err = kit.ApplyPortOverrides(ports, opts.Port)
-		if err != nil {
+	// The deployment's realized publications (D-PUB-3): reused as recorded, resolved through the
+	// one resolver only when `--publish` asks for a change or nothing is recorded yet.
+	key := spec.DeployKey(box, instance)
+	var realized map[string]spec.PublicationRecord
+	if dc != nil {
+		realized = dc.Deploy[key].Publication
+	}
+	if len(opts.Publish) > 0 || len(realized) == 0 {
+		if realized, err = resolveDeployPublications(ctx, ex, &dc, key, meta, opts.Publish); err != nil {
 			return nil, podSelection{}, err
 		}
-		// #55 K4: write the recomputed ports PLUGIN-SIDE (deploykit.SaveDeployState), not over the
-		// deleted "deploy-config-save-state" host seam.
-		deploySaveState(ctx, ex, box, instance, spec.SaveDeployStateInput{Ports: ports, SetPorts: true})
+		if len(opts.Publish) > 0 {
+			deploySaveState(ctx, ex, box, instance, spec.SaveDeployStateInput{Publish: opts.Publish})
+		}
 	}
+	ports := kit.PublishMappings(meta.Endpoint, realized)
 	if conflicts := kit.CheckPortAvailability(ports, rt.BindAddress, string(sel.Engine)); len(conflicts) > 0 {
 		return nil, podSelection{}, fmt.Errorf("port conflicts detected:%s", kit.FormatPortConflicts(conflicts, box))
 	}

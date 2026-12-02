@@ -113,5 +113,6 @@ func resolvePodTunnelPlan(dc *deploykit.DeployConfig, box, instance string) *spe
 	if meta.Tunnel == nil {
 		return nil
 	}
-	return deploykit.TunnelConfigFromMetadata(meta)
+	entry, _ := dc.Lookup(box, instance)
+	return deploykit.TunnelConfigFromMetadata(meta, entry.Publication)
 }

@@ -16,7 +16,7 @@ import (
 // INDEPENDENTLY through kit.DefaultDeployConfigPath (kit.DeployConfigEnv if set, else
 // os.UserConfigDir() + "charly/charly.yml"). Nothing about that path consults a package var, so
 // per-test var stubs protect only the tests that remember to install them: a new test that drives
-// runConfig, resolveDeployPorts or persistResourceCaps without a stub writes the OPERATOR'S REAL
+// runConfig, resolveDeployPublications or persistResourceCaps without a stub writes the OPERATOR'S REAL
 // ~/.config/charly/charly.yml. This host carried exactly that residue — a `check-addcandy-pod`
 // entry whose resolved_image was the literal test constant `check-addcandy-pod-overlay:abc123`
 // (removed via `charly deploy reset`). The stubs are the per-test contract; this is the floor
