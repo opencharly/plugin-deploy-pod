@@ -17,10 +17,13 @@ const brokenCDIKeepIDPodman = "6.2.0"
 
 // cdiKeepIDPreflight refuses a GPU unit that the running engine cannot start: a keep-id podman
 // unit carrying a CDI device on podman 6.2.0. It is the D-HW-6 preflight for the CDI grant —
-// the refusal comes before anything is written, naming the remedy, instead of a unit that dies at
-// its first start. versionOut is the engine's own `--version` output.
-func cdiKeepIDPreflight(engine string, gpu bool, versionOut string) error {
-	if !gpu || engine != "podman" || !podUserNSFor(engine).keepID() {
+// the refusal comes before the unit is written, naming the remedy, instead of a unit that dies at
+// its first start. A PRIVILEGED unit carries no CDI device (`--privileged` takes the host's
+// devices directly, and no emitter adds `nvidia.com/gpu=all` to it), so 6.2.0's idmapped CDI
+// mounts never arise there and it is not refused. versionOut is the engine's own `--version`
+// output.
+func cdiKeepIDPreflight(engine string, gpu, privileged bool, versionOut string) error {
+	if !gpu || privileged || engine != "podman" || !podUserNSFor(engine).keepID() {
 		return nil
 	}
 	fields := strings.Fields(strings.TrimSpace(versionOut))
@@ -35,13 +38,13 @@ func cdiKeepIDPreflight(engine string, gpu bool, versionOut string) error {
 // runCDIKeepIDPreflight runs cdiKeepIDPreflight against the engine on the venue, over the
 // plugin's reverse channel. A probe that cannot run is not a refusal: the preflight only refuses
 // the one version it knows to be broken.
-func runCDIKeepIDPreflight(ctx context.Context, ex *sdk.Executor, engine string, gpu bool) error {
-	if ex == nil || !gpu || engine != "podman" {
+func runCDIKeepIDPreflight(ctx context.Context, ex *sdk.Executor, engine string, gpu, privileged bool) error {
+	if ex == nil || !gpu || privileged || engine != "podman" {
 		return nil
 	}
 	out, _, code, err := ex.RunCapture(ctx, "podman --version")
 	if err != nil || code != 0 {
 		return nil
 	}
-	return cdiKeepIDPreflight(engine, gpu, out)
+	return cdiKeepIDPreflight(engine, gpu, privileged, out)
 }

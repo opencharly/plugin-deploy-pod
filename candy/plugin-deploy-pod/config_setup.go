@@ -207,9 +207,6 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// passed NO engine (only NoAutoDetect), so the ensure-cdi leg never fired at config time —
 	// preserved exactly.
 	detected := detectDevices(ctx, ex, c.NoAutoDetect, "")
-	if err := runCDIKeepIDPreflight(ctx, ex, string(sel.Engine), detected.GPU); err != nil {
-		return err
-	}
 
 	deployBoxName, imageRef, err := resolveDeployRef(ctx, ex, c)
 	if err != nil {
@@ -270,6 +267,11 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	ports := meta.Port
 	security := meta.Security
 	network := meta.Network
+	// The D-HW-6 preflight runs once the unit's privilege is known and before the unit is
+	// written: a keep-id GPU unit on podman 6.2.0 cannot start (cdi_preflight.go).
+	if err := runCDIKeepIDPreflight(ctx, ex, string(sel.Engine), detected.GPU, security.Privileged); err != nil {
+		return err
+	}
 
 	deployVolumes, err := resolveDeployVolumes(ctx, ex, c, &dc)
 	if err != nil {
