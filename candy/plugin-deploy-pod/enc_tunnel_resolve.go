@@ -107,6 +107,14 @@ func resolvePodTunnelPlan(dc *deploykit.DeployConfig, box, instance string) *spe
 	if err != nil || meta == nil {
 		return nil
 	}
+	return podTunnelConfig(meta, dc, box, instance)
+}
+
+// podTunnelConfig builds a deployment's tunnel config from its box metadata, merged with the
+// per-host deploy entry. The tunnel's backends are the deployment's realized publications
+// (D-PUB-3, recorded in state): each scope port names a guest endpoint port, served on that
+// endpoint's published host port. Nil when the deployment has no tunnel.
+func podTunnelConfig(meta *spec.BoxMetadata, dc *deploykit.DeployConfig, box, instance string) *spec.TunnelConfig {
 	if dc != nil {
 		deploykit.MergeDeployOntoMetadata(meta, dc, box, instance)
 	}

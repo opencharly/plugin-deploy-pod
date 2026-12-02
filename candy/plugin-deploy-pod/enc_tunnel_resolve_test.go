@@ -142,3 +142,32 @@ func TestResolvePodTunnelPlan_NoRunningContainerReturnsNil(t *testing.T) {
 		t.Errorf("resolvePodTunnelPlan() = %+v, want nil when no container is running", tc)
 	}
 }
+
+// TestPodTunnelConfigReadsPublications pins that the tunnel's backend is the deployment's RECORDED
+// publication (D-PUB-3) for the endpoint its scope names: the scope says 8080 (web's guest port),
+// the backend is 41235 (web's published host port). An unpublished deployment tunnels nothing, a
+// nil per-host document is safe, and a box without a tunnel has no config.
+func TestPodTunnelConfigReadsPublications(t *testing.T) {
+	meta := func() *spec.BoxMetadata {
+		return &spec.BoxMetadata{
+			Box:      "web",
+			Tunnel:   &spec.TunnelYAML{Provider: "tailscale", Public: spec.PortScope{Ports: []int{8080}}},
+			Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Protocol: "http"}},
+		}
+	}
+	dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{
+		"web": {Publication: map[string]spec.PublicationRecord{"web": {Address: "127.0.0.1", Port: 41235, Mode: "derived"}}},
+	}}
+	cfg := podTunnelConfig(meta(), dc, "web", "")
+	if cfg == nil || len(cfg.Ports) != 1 || cfg.Ports[0].BackendPort != 41235 || !cfg.Ports[0].Public {
+		t.Fatalf("podTunnelConfig = %+v, want one public backend on the published port 41235", cfg)
+	}
+	if cfg := podTunnelConfig(meta(), nil, "web", ""); cfg == nil || len(cfg.Ports) != 0 {
+		t.Fatalf("no per-host document: podTunnelConfig = %+v, want a config with no backends", cfg)
+	}
+	noTunnel := meta()
+	noTunnel.Tunnel = nil
+	if cfg := podTunnelConfig(noTunnel, dc, "web", ""); cfg != nil {
+		t.Fatalf("a box without a tunnel: podTunnelConfig = %+v, want nil", cfg)
+	}
+}

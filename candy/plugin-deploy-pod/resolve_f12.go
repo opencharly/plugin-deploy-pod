@@ -43,8 +43,9 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 	volumes, bindMounts := img.volumes, img.bindMounts
 
 	uid, gid, home := meta.UID, meta.GID, meta.Home
-	// A throwaway shell container publishes the box's endpoints on engine-chosen host ports (the
-	// bare guest ports), never a deployment's recorded ones, so it cannot collide with the deploy.
+	// A throwaway shell container publishes each provided endpoint's guest port on the same host
+	// port at the bind address (`127.0.0.1:8080:8080`), as the bare candy port lists did before
+	// D-PUB. It never reads a deployment's recorded publications: those belong to the deployment.
 	ports, security, network := deploykit.ExposePorts(meta.Endpoint), meta.Security, meta.Network
 
 	shellCtrName := kit.ContainerNameInstance(box, instance)
