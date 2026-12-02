@@ -329,13 +329,13 @@ check-pod-secret-diagnostic:
 # START. `keep-id` was emitted for any bind mount, and crun cannot apply the CDI device's ~62 FILE
 # mounts inside a keep-id user namespace, so the container died at the first one
 # (`mount_setattr /usr/bin/nvidia-cuda-mps-control: Operation not permitted: OCI permission
-# denied`, exit 126). The first fix gave such a deploy `userns=host` with the workload as container
-# root. THE CONTRACT THAT REPLACED IT (feat/keepid-cdi-spec-v2, D-HW-10) keeps the unit ROOTLESS: it
-# runs under `keep-id` with the IMAGE USER, pointing the engine at a DERIVED devices-only CDI spec
-# (`--cdi-spec-dir`), which keeps the device nodes and drops the mounts and hooks that keep-id cannot
-# apply, recreating the driver libraries as read-only SONAME binds. This bed asserted the retired
-# `userns=host` / `User=0:0` shape until 2026-11-27 — green on a shape the plugin no longer emits,
-# and contradicting layer-cdi's rule that a bind-mounting unit runs as the image user under keep-id.
+# denied`, exit 126). That EPERM was a podman 6.2.0 regression: 6.2.0 applied MOUNT_ATTR_IDMAP to the
+# CDI spec's mounts under keep-id, while 6.1.4 and 6.2.1 inject the same spec cleanly (measured by
+# swapping only the podman binary; opencharly/plugin-deploy-pod#127). THE CONTRACT (D-HW-10) keeps
+# the unit ROOTLESS under `keep-id` with the IMAGE USER and uses the engine's STOCK CDI spec. The
+# devices-only-spec workaround that preceded it (`--cdi-spec-dir`, ~114 read-only driver-library
+# binds, `LD_LIBRARY_PATH`) baked VERSIONED host paths into every unit, so every GPU unit stopped
+# starting at the next driver upgrade; it is retired, and podman 6.2.0 is refused at config time.
 #
 # THE SUBJECT must carry BOTH facts, so the entity is a pod deploy with a bind volume on a host
 # that has a GPU (the device is the host's own detection, not a config field) — and it must be
@@ -409,7 +409,8 @@ check-pod-cdi-userns:
                     ${CHARLY_BIN} box inspect arch-cdi-probe >/dev/null
                     echo CDI-FIXTURE-OK
             - check: a pod deploy carrying a CDI GPU device and a bind volume emits keep-id with the
-                  image user, points at the derived devices-only CDI spec, starts, and leaves the bind
+                  image user, uses the engine's stock CDI spec with no versioned driver path, starts with
+                  the host driver injected (nvidia-smi inside reports the host module), and leaves the bind
                   writable with the file owned by the host user — and the same holds after the quadlet
                   is destroyed and regenerated from a fresh resolve
               id: pc-userns-keepid-user
@@ -457,6 +458,11 @@ check-pod-cdi-userns:
                       fi
                       sleep 1
                     done
+                    echo "== the host driver, injected by the stock spec: nvidia-smi INSIDE vs the host module"
+                    ${CHARLY_BIN} cmd "$NAME" "nvidia-smi --query-gpu=driver_version --format=csv,noheader" > "$LOG.smi" 2>&1; smirc=$?
+                    grep -Ev '^plugin ' "$LOG.smi" | tail -3 || true
+                    echo "== host module: $(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' /proc/driver/nvidia/version | head -1)"
+                    [ "$smirc" = "0" ] || { echo "nvidia-smi did not run inside the container ($smirc) — the stock spec injects it"; exit 1; }
                     ${CHARLY_BIN} cmd "$NAME" "touch /data/probe && ls -ln /data" > "$LOG.cmd" 2>&1; cmdrc=$?
                     grep -Ev '^plugin ' "$LOG.cmd" | tail -12 || true
                     echo "== charly cmd rc=$cmdrc"
@@ -494,23 +500,23 @@ check-pod-cdi-userns:
                     # green "keep-id" would prove nothing about this change.
                     grep -q '^AddDevice=nvidia.com/gpu=all$' "$UNIT" || { echo "the subject unit does not carry the CDI device"; cat "$LOG"; exit 1; }
                     # AND THE MAPPING IS THE CONTRACT'S ONE, in the emitted artefact: a unit with a
-                    # bind mount runs under keep-id with the IMAGE USER, against the derived
-                    # devices-only spec. This bed asserted the retired userns=host / User=0:0 shape
-                    # until 2026-11-27, contradicting layer-cdi's rule 1 ("run as the image user under
-                    # keep-id") — it was green on the shape the plugin no longer emits.
+                    # bind mount runs under keep-id with the IMAGE USER, against the engine's STOCK
+                    # CDI spec.
                     grep -q '^UserNS=keep-id:uid=1000,gid=1000$' "$UNIT" || { echo "the emitted unit does not run keep-id with the image user"; cat "$LOG"; exit 1; }
-                    grep -q '^PodmanArgs=.*--cdi-spec-dir ' "$UNIT" || { echo "the emitted unit does not point at the derived CDI spec"; cat "$LOG"; exit 1; }
+                    # THE UNIT SURVIVES A DRIVER UPGRADE: it names no derived spec, no driver-library
+                    # bind, no loader path and no VERSIONED driver library. The retired workaround
+                    # wrote ~114 `.so.<driver-version>` binds into every unit, and the next driver
+                    # upgrade left them pointing at files that no longer exist
+                    # (opencharly/plugin-deploy-pod#127: a live unit failed for that reason).
+                    if grep -q -- '--cdi-spec-dir' "$UNIT"; then echo "the emitted unit points at a derived CDI spec"; cat "$LOG"; exit 1; fi
+                    if grep -q '^Environment=LD_LIBRARY_PATH=' "$UNIT"; then echo "the emitted unit overrides LD_LIBRARY_PATH"; cat "$LOG"; exit 1; fi
+                    if grep -qE '^Volume=.*:ro$' "$UNIT"; then echo "the emitted unit binds driver libraries read-only"; grep -E '^Volume=.*:ro$' "$UNIT" | head -3; cat "$LOG"; exit 1; fi
+                    if grep -qE '\.so\.[0-9]{3}\.[0-9]+' "$UNIT"; then echo "the emitted unit names a versioned driver library"; cat "$LOG"; exit 1; fi
+                    # THE HOST DRIVER IS INJECTED: nvidia-smi ran inside and reports the host module.
+                    HOSTDRV=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' /proc/driver/nvidia/version | head -1)
+                    grep -qx "$HOSTDRV" "$LOG.smi" || { echo "nvidia-smi inside did not report the host module $HOSTDRV"; cat "$LOG.smi"; exit 1; }
                     if grep -q '^User=0:0$' "$UNIT"; then
                       echo "the emitted unit runs the workload as container root"; cat "$LOG"; exit 1; fi
-                    # THE LOADER SEES THE INJECTED LIBRARIES. The derived devices-only spec drops the
-                    # toolkit's hooks, so nothing refreshes /etc/ld.so.cache at container start; a
-                    # consumer that resolves the driver through the cache (triton's libcuda_dirs,
-                    # which reads `ldconfig -p` and falls back to LD_LIBRARY_PATH) then fails with
-                    # "libcuda.so cannot found!" while the library IS bound. Measured on the
-                    # qwen3-tts bed (opencharly/plugin-deploy-pod#102): 0 libcuda entries in the
-                    # cache, the files present at /usr/lib, and libcuda_dirs() returning ['/usr/lib']
-                    # once LD_LIBRARY_PATH named it. The unit must carry that path.
-                    grep -q '^Environment=LD_LIBRARY_PATH=' "$UNIT" || { echo "the emitted unit does not put the injected libraries on LD_LIBRARY_PATH"; grep -E '^Environment=' "$UNIT"; cat "$LOG"; exit 1; }
                     # THE BIND IS WRITABLE AND THE FILE IS THE HOST USER'S, after BOTH the start and the
                     # fresh rebuild (the two cmd arms above returned 0).
                     grep -q 'probe$' "$LOG.cmd" || { echo "no touch evidence from inside the container"; cat "$LOG"; exit 1; }
