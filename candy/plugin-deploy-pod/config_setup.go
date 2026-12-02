@@ -147,10 +147,30 @@ func resolveDeployRef(ctx context.Context, ex *sdk.Executor, c *spec.PodConfigSe
 // per-host read instead of driving loaderkit against the operator's real ~/.config/charly, which
 // cannot succeed and would print the degradation warning into the test output.
 var loadDeploy = func(ctx context.Context, ex *sdk.Executor, caller string) (*deploykit.DeployConfig, error) {
-	dc, err := loaderkit.LoadHostDeployConfigViaExecutor(ctx, ex)
+	dc, err := loadDeployForWrite(ctx, ex)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: %s: charly.yml unavailable for read: %v\n", caller, err)
 		return nil, nil
+	}
+	return dc, nil
+}
+
+// readHostOverlay is the per-host overlay read both readers share. It is a package var so a unit
+// test can make the overlay unloadable without driving loaderkit against a real executor.
+var readHostOverlay = loaderkit.LoadHostDeployConfigViaExecutor
+
+// loadDeployForWrite is the per-host overlay read every WRITE path uses: the read of a locked
+// read-modify-write cycle (mutateDeploy), the fail-safe re-read SaveDeployConfig checks before it
+// replaces the deploy keys (deployConfigReader), and the deploy-state write's re-read
+// (deploySaveState). Unlike loadDeploy it never degrades. An absent overlay already loads as an
+// empty config with no error, so an error here means the overlay EXISTS and does not load, and a
+// write must refuse: SaveDeployConfig replaces every on-disk deploy key with the config it is
+// given, so writing over a load that came back empty erases every entry the load could not read
+// (opencharly/plugin-deploy-pod#137).
+func loadDeployForWrite(ctx context.Context, ex *sdk.Executor) (*deploykit.DeployConfig, error) {
+	dc, err := readHostOverlay(ctx, ex)
+	if err != nil {
+		return nil, fmt.Errorf("the per-host deploy overlay exists but does not load, so nothing is written to it (a write would erase every entry this load cannot read): %w", err)
 	}
 	return dc, nil
 }
@@ -195,7 +215,7 @@ var saveDeploy = func(ctx context.Context, ex *sdk.Executor, dc *deploykit.Deplo
 // unit test can stub the whole cycle (saveDeployStub, config_setup_volume_test.go) rather than
 // driving a real filesystem write plus four loader HostBuild seams.
 var mutateDeploy = func(ctx context.Context, ex *sdk.Executor, caller string, mutate deploykit.DeployConfigMutator) (*deploykit.DeployConfig, error) {
-	read := func() (*deploykit.DeployConfig, error) { return loadDeploy(ctx, ex, caller) }
+	read := func() (*deploykit.DeployConfig, error) { return loadDeployForWrite(ctx, ex) }
 	save := func(dc *deploykit.DeployConfig) error { return saveDeploy(ctx, ex, dc) }
 	return deploykit.MutateDeployConfig(read, save, mutate, ctx)
 }
@@ -470,7 +490,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		Box: deployBoxName, Target: "pod",
 	}
 	// #55 K4: write deploy-state PLUGIN-SIDE (deploykit.SaveDeployState via the generic loader-threaded
-	// Primaries leg + loadDeploy reader), not over the deleted "deploy-config-save-state" host seam.
+	// Primaries leg + the strict loadDeployForWrite reader), not over the deleted "deploy-config-save-state" host seam.
 	deploySaveState(ctx, ex, c.Box, c.Instance, saveInput)
 
 	if rt.RunMode == "direct" {
