@@ -11,6 +11,9 @@ import (
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/sdk/kit"
+	pb "github.com/opencharly/spec/proto"
+	"github.com/opencharly/spec/spec"
+	"google.golang.org/grpc"
 )
 
 // unloadableOverlay makes the per-host overlay read fail the way an overlay whose entries the current
@@ -76,5 +79,45 @@ func TestDeployConfigReaderReportsAnUnloadableOverlay(t *testing.T) {
 	}
 	if dc, err := loadDeploy(ctx, nil, "test read"); err != nil || dc != nil {
 		t.Fatalf("the read-only loadDeploy still degrades to (nil, nil), got dc=%v err=%v", dc, err)
+	}
+}
+
+// noLoaderExecutorClient answers every HostBuild with an error, so deployMarshalNode's
+// fetchLoaderPrimaries degrades to nil Primaries; nothing else is reachable on this path.
+type noLoaderExecutorClient struct{ pb.ExecutorServiceClient }
+
+func (noLoaderExecutorClient) HostBuild(context.Context, *pb.HostBuildRequest, ...grpc.CallOption) (*pb.HostBuildReply, error) {
+	return nil, errors.New("no host loader in this test")
+}
+
+// The deploy-state write (deploySaveState → deploykit.SaveDeployState) is a write path of its own,
+// best-effort (it warns instead of returning an error). Over an overlay that exists but does not
+// load it must still write NOTHING: SaveDeployState's cycle read is the strict loadDeployForWrite,
+// so the cycle stops at the read and the file stays byte-identical (opencharly/plugin-deploy-pod#137).
+func TestDeploySaveStateLeavesAnUnloadableOverlayUntouched(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg"))
+	ctx := context.Background()
+	path, err := kit.DefaultDeployConfigPath(ctx)
+	if err != nil {
+		t.Fatalf("deploy config path: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := []byte("comfyui-cdi:\n    pod:\n        image: comfyui-cdi\nwhisper:\n    pod:\n        image: whisper\n")
+	if err := os.WriteFile(path, before, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unloadableOverlay(t)
+
+	ex := sdk.NewInProcExecutor(noLoaderExecutorClient{})
+	deploySaveState(ctx, ex, "check-pod-overlay", "", spec.SaveDeployStateInput{Box: "check-pod-overlay", Target: "pod"})
+
+	after, rerr := os.ReadFile(path)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	if string(after) != string(before) {
+		t.Errorf("the deploy-state write changed an overlay that does not load:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }
