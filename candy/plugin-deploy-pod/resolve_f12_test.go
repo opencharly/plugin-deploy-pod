@@ -380,12 +380,13 @@ func TestBuildExecArgsWithEnvVars(t *testing.T) {
 	}
 }
 
-// TestShellPublishesProvidedEndpoints pins the throwaway shell container's publishing: each
+// TestShellPublishesProvidedEndpoints pins the throwaway shell container's publishing, through the
+// same podShellPorts resolvePodShellPlan calls: each
 // provided endpoint's guest port on the same host port at the bind address
 // (`-p 127.0.0.1:8080:8080`, udp kept), the shape the bare candy port lists produced before D-PUB.
 func TestShellPublishesProvidedEndpoints(t *testing.T) {
-	endpoints := map[string]spec.Endpoint{"web": {Port: 8080, Protocol: "http"}, "dns": {Port: 53, Transport: "udp"}}
-	args := buildShellArgs(targetForTest(t, "docker"), "img", 1000, 1000, deploykit.ExposePorts(endpoints), nil, nil, false, "", "127.0.0.1", nil, spec.SecurityConfig{}, "/workspace", true)
+	meta := &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Protocol: "http"}, "dns": {Port: 53, Transport: "udp"}}}
+	args := buildShellArgs(targetForTest(t, "docker"), "img", 1000, 1000, podShellPorts(meta), nil, nil, false, "", "127.0.0.1", nil, spec.SecurityConfig{}, "/workspace", true)
 	var got []string
 	for i, a := range args {
 		if a == "-p" && i+1 < len(args) {
