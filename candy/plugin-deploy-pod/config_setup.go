@@ -206,7 +206,7 @@ var saveDeploy = func(ctx context.Context, ex *sdk.Executor, dc *deploykit.Deplo
 // mutation is expressed as a FUNCTION OVER FRESH STATE and the lock spans only its execution.
 //
 // Anything the mutation's outcome depends on must therefore be computed INSIDE the closure. Port
-// allocation is the case that bites: kit.ResolveDeployPorts picks a free host port against the
+// allocation is the case that bites: deploykit.ResolveDeployPublications picks a free host port against the
 // OTHER entries' occupied ports, so computing it outside the lock against a stale overlay hands
 // two concurrent deploys the same host port even though the file write itself is serialized.
 //
@@ -272,19 +272,20 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return fmt.Errorf("persisting resource caps: %w", err)
 	}
 
-	// resolveDeployPorts (config_setup_helpers.go) self-heals a nil dc/dc.Deploy instead of
+	// resolveDeployPublications (config_setup_helpers.go) self-heals a nil dc/dc.Deploy instead of
 	// skipping resolution — task #19's fix. See its doc comment for the full mechanism: the former
 	// `if dc != nil && dc.Deploy != nil` guard here skipped port resolution entirely on a fresh
 	// disposable bed's first-ever config (no per-host overlay yet), which deterministically
 	// collided every check-pod-derived bed on the shared literal container port 18794.
-	if err := resolveDeployPorts(ctx, ex, &dc, spec.DeployKey(c.Box, c.Instance), &meta, c.Port...); err != nil {
+	realized, err := resolveDeployPublications(ctx, ex, &dc, spec.DeployKey(c.Box, c.Instance), &meta, c.Publish)
+	if err != nil {
 		return err
 	}
 
 	deploykit.MergeDeployOntoMetadata(&meta, dc, c.Box, c.Instance)
 
 	uid, gid := meta.UID, meta.GID
-	ports := meta.Port
+	ports := kit.PublishMappings(meta.Endpoint, realized)
 	security := meta.Security
 	network := meta.Network
 	// The D-HW-6 preflight runs once the unit's privilege is known and before the unit is
@@ -324,16 +325,8 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if meta.Tunnel != nil {
 		// TunnelConfigFromMetadata PLUGIN-SIDE (#55 coneC-dsh — the pod-config-tunnel-resolve host
 		// seam is DELETED; pure deploykit, no host coupling).
-		if tc := deploykit.TunnelConfigFromMetadata(&meta); tc != nil {
+		if tc := deploykit.TunnelConfigFromMetadata(&meta, realized); tc != nil {
 			tunnelCfg = tc
-		}
-	}
-
-	if len(c.Port) > 0 {
-		var portErr error
-		ports, portErr = kit.ApplyPortOverrides(ports, c.Port)
-		if portErr != nil {
-			return portErr
 		}
 	}
 
@@ -484,7 +477,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	}
 
 	saveInput := spec.SaveDeployStateInput{
-		Ports: ports, SetPorts: len(c.Port) > 0, Env: kit.EnvPairsToMap(c.Env), CleanEnv: c.Clean,
+		Publish: c.Publish, Env: kit.EnvPairsToMap(c.Env), CleanEnv: c.Clean,
 		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &security, Volume: deployVolumes,
 		Sidecar: deploySidecars, Tunnel: meta.Tunnel, SecretNames: secretDepNames(&meta),
 		Box: deployBoxName, Target: "pod",

@@ -6,13 +6,12 @@ import (
 
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
-	"github.com/opencharly/sdk/kit"
 	"github.com/opencharly/spec/spec"
 )
 
-// TestResolveDeployPorts_NilOverlaySiblingsAutoAllocateDistinctPorts is the task-#19 regression
+// TestResolveDeployPublications_NilOverlaySiblingsDeriveDistinctPorts is the task-#19 regression
 // test: it FAILS on the pre-fix shape (the `if dc != nil && dc.Deploy != nil` guard in
-// config_setup.go, before it was replaced by this test's target, resolveDeployPorts) and PASSES
+// config_setup.go, before it was replaced by this test's target, resolveDeployPublications) and PASSES
 // once a nil dc/dc.Deploy self-heals into an empty overlay instead of skipping resolution.
 //
 // Reproduces the exact real-world collision (see /tmp/terminus-rca.md, task #19): a disposable
@@ -23,100 +22,85 @@ import (
 // treats as a literal host==container 1:1 publish — so every deploy sharing that container port
 // (all nine check-pod-derived beds) collided on the identical literal host port 18794.
 //
-// This test drives resolveDeployPorts twice against the SAME dc (starting nil, exactly like two
+// This test drives resolveDeployPublications twice against the SAME dc (starting nil, exactly like two
 // sibling beds' first configs against the same real ~/.config/charly/charly.yml) with two
 // DIFFERENT deploy keys sharing container port 18794 — mirroring check-tunnel-pod and
 // check-stepkind-emit-pod. It asserts: (1) a nil dc/dc.Deploy no longer skips resolution — each
 // call must persist a genuine resolved H:C pin, never the bare unresolved container port; and
-// (2) OccupiedHostPorts correctly differentiates the two sibling keys once resolved into the
+// (2) HeldPublications correctly differentiates the two sibling keys once resolved into the
 // same overlay, so they land on DISTINCT host ports — never colliding.
-func TestResolveDeployPorts_NilOverlaySiblingsAutoAllocateDistinctPorts(t *testing.T) {
+func TestResolveDeployPublications_NilOverlaySiblingsDeriveDistinctPorts(t *testing.T) {
 	saveStub := &saveDeployStub{}
 	saveStub.install(t)
-	fake := &fakeVolumeExecutorServiceClient{}
-	ex := sdk.NewInProcExecutor(fake)
-	meta := &spec.BoxMetadata{Port: []string{"18794"}}
+	ex := sdk.NewInProcExecutor(&fakeVolumeExecutorServiceClient{})
+	meta := &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 18794, Transport: "tcp"}}}
 
 	var dc *deploykit.DeployConfig // nil: no per-host overlay yet — a fresh bed's first config
 
 	key1 := spec.DeployKey("check-tunnel-pod", "")
-	if err := resolveDeployPorts(context.Background(), ex, &dc, key1, meta); err != nil {
-		t.Fatalf("resolveDeployPorts() [first call, nil overlay] error = %v", err)
+	r1, err := resolveDeployPublications(context.Background(), ex, &dc, key1, meta, nil)
+	if err != nil {
+		t.Fatalf("resolveDeployPublications() [first call, nil overlay] error = %v", err)
 	}
 	if dc == nil || dc.Deploy == nil {
-		t.Fatal("resolveDeployPorts() left dc/dc.Deploy nil after a nil-overlay first config — the task #19 bug: port resolution silently skipped")
+		t.Fatal("resolveDeployPublications() left dc/dc.Deploy nil after a nil-overlay first config — the task #19 bug: publication silently skipped")
 	}
-	entry1, ok := dc.Deploy[key1]
-	if !ok || len(entry1.ResolvedPort) != 1 {
-		t.Fatalf("dc.Deploy[%q] = %+v, want exactly one resolved port pin", key1, entry1)
-	}
-	pm1, ok := kit.ParsePortMapping(entry1.ResolvedPort[0])
-	if !ok || pm1.Container != 18794 {
-		t.Fatalf("resolved port %q, want a resolved H:18794 pin, not the bare unresolved label", entry1.ResolvedPort[0])
+	if rec := dc.Deploy[key1].Publication["web"]; rec.Port == 0 || rec != r1["web"] || rec.Mode != "derived" {
+		t.Fatalf("dc.Deploy[%q].Publication = %+v, want the recorded derived publication %+v", key1, dc.Deploy[key1].Publication, r1)
 	}
 
 	key2 := spec.DeployKey("check-stepkind-emit-pod", "")
-	if err := resolveDeployPorts(context.Background(), ex, &dc, key2, meta); err != nil {
-		t.Fatalf("resolveDeployPorts() [second call, sibling key, same dc] error = %v", err)
+	r2, err := resolveDeployPublications(context.Background(), ex, &dc, key2, meta, nil)
+	if err != nil {
+		t.Fatalf("resolveDeployPublications() [second call, sibling key, same dc] error = %v", err)
 	}
-	entry2, ok := dc.Deploy[key2]
-	if !ok || len(entry2.ResolvedPort) != 1 {
-		t.Fatalf("dc.Deploy[%q] = %+v, want exactly one resolved port pin", key2, entry2)
-	}
-	pm2, ok := kit.ParsePortMapping(entry2.ResolvedPort[0])
-	if !ok || pm2.Container != 18794 {
-		t.Fatalf("resolved port %q, want a resolved H:18794 pin, not the bare unresolved label", entry2.ResolvedPort[0])
-	}
-
-	if pm2.Host == pm1.Host {
-		t.Fatalf("both sibling deploys (sharing container port 18794) resolved to the SAME host port %d — the exact collision task #19 fixes", pm1.Host)
+	if r2["web"].Port == r1["web"].Port {
+		t.Fatalf("both sibling deploys (sharing guest port 18794) published on the SAME host port %d — the exact collision task #19 fixes", r1["web"].Port)
 	}
 	if !saveStub.called {
-		t.Error("resolveDeployPorts() did not persist via saveDeploy")
+		t.Error("resolveDeployPublications() did not persist via the locked mutation")
 	}
 }
 
-// TestResolveDeployPorts_NilDcPointerSelfHeals covers the more degenerate nil case: dc is a nil
+// TestResolveDeployPublications_NilDcPointerSelfHeals covers the more degenerate nil case: dc is a nil
 // *deploykit.DeployConfig (not merely a non-nil DeployConfig with a nil Deploy) — the shape
 // loadDeploy returns when the plugin-side load itself fails (a load error, not merely "absent").
 // Mirrors persistResourceCaps' own *dc == nil branch (config_setup_helpers.go), which
-// resolveDeployPorts shares.
-func TestResolveDeployPorts_NilDcPointerSelfHeals(t *testing.T) {
+// resolveDeployPublications shares.
+func TestResolveDeployPublications_NilDcPointerSelfHeals(t *testing.T) {
 	saveStub := &saveDeployStub{}
 	saveStub.install(t)
-	fake := &fakeVolumeExecutorServiceClient{}
-	ex := sdk.NewInProcExecutor(fake)
-	meta := &spec.BoxMetadata{Port: []string{"18794"}}
+	ex := sdk.NewInProcExecutor(&fakeVolumeExecutorServiceClient{})
+	meta := &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 18794, Transport: "tcp"}}}
 
 	var dc *deploykit.DeployConfig
 	key := spec.DeployKey("check-preempt-arbiter-pod", "")
-	if err := resolveDeployPorts(context.Background(), ex, &dc, key, meta); err != nil {
-		t.Fatalf("resolveDeployPorts() error = %v", err)
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, nil); err != nil {
+		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	if dc == nil || dc.Deploy == nil {
-		t.Fatal("resolveDeployPorts() left dc nil — a nil dc pointer must self-heal into an empty DeployConfig, exactly like persistResourceCaps")
+		t.Fatal("resolveDeployPublications() left dc nil — a nil dc pointer must self-heal into an empty DeployConfig, exactly like persistResourceCaps")
 	}
 	if _, ok := dc.Deploy[key]; !ok {
 		t.Fatalf("dc.Deploy[%q] missing after resolution", key)
 	}
 }
 
-// TestResolveDeployPorts_NoPortsIsNoop asserts the fix does not regress the zero-port case: a box
+// TestResolveDeployPublications_NoEndpointsIsNoop asserts the fix does not regress the zero-port case: a box
 // with no container ports and no pin must resolve to nothing and never call saveDeploy.
-func TestResolveDeployPorts_NoPortsIsNoop(t *testing.T) {
+func TestResolveDeployPublications_NoEndpointsIsNoop(t *testing.T) {
 	saveStub := &saveDeployStub{}
 	saveStub.install(t)
-	fake := &fakeVolumeExecutorServiceClient{}
-	ex := sdk.NewInProcExecutor(fake)
+	ex := sdk.NewInProcExecutor(&fakeVolumeExecutorServiceClient{})
 	meta := &spec.BoxMetadata{}
 
 	var dc *deploykit.DeployConfig
 	key := spec.DeployKey("check-addcandy-pod", "")
-	if err := resolveDeployPorts(context.Background(), ex, &dc, key, meta); err != nil {
-		t.Fatalf("resolveDeployPorts() error = %v", err)
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, nil); err != nil {
+		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	if saveStub.called {
-		t.Error("resolveDeployPorts() called saveDeploy for a portless deploy — want a no-op")
+		t.Error("resolveDeployPublications() wrote for a box with no endpoints — want a no-op")
 	}
 }
 
@@ -124,7 +108,7 @@ func TestResolveDeployPorts_NoPortsIsNoop(t *testing.T) {
 // A deploy absent from the per-host config gets its `image:` in its own locked mutation BEFORE the
 // other per-deploy writers, so every later write in the same `charly config` run — and every retry
 // — passes deploykit's degraded-load guard instead of refusing on an entry the loader cannot read.
-// Before the fix, resolveDeployPorts created the entry with `resolved_port:` alone and the
+// Before the fix, the port resolution created the entry with its port record alone and the
 // project-volume write then failed with "N deploy entr(y|ies) but only M load", which made the
 // deploy permanently unconfigurable.
 func TestEnsureDeployEntryImage_FirstConfigStaysWritable(t *testing.T) {
@@ -146,20 +130,20 @@ func TestEnsureDeployEntryImage_FirstConfigStaysWritable(t *testing.T) {
 	}
 
 	// The writers that follow in the same run must preserve it.
-	if err := resolveDeployPorts(context.Background(), ex, &dc, key, &spec.BoxMetadata{Port: []string{"2283"}}); err != nil {
-		t.Fatalf("resolveDeployPorts() after ensure error = %v", err)
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 2283, Transport: "tcp"}}}, nil); err != nil {
+		t.Fatalf("resolveDeployPublications() after ensure error = %v", err)
 	}
 	entry = dc.Deploy[key]
 	if entry.Image != image {
 		t.Errorf("image = %q after port resolution, want %q preserved", entry.Image, image)
 	}
-	if len(entry.ResolvedPort) != 1 {
-		t.Errorf("ResolvedPort = %v, want one resolved pin", entry.ResolvedPort)
+	if len(entry.Publication) != 1 {
+		t.Errorf("Publication = %v, want one recorded publication", entry.Publication)
 	}
 }
 
 // TestEnsureDeployEntryImage_HealsPartialAndLeavesComplete proves the other two dispositions: an
-// entry an older run left with `resolved_port:` only is healed, and a complete entry is left
+// entry an older run left with a `publication` record only is healed, and a complete entry is left
 // untouched (the mutation reports no change, so nothing is written).
 func TestEnsureDeployEntryImage_HealsPartialAndLeavesComplete(t *testing.T) {
 	ex := sdk.NewInProcExecutor(&fakeVolumeExecutorServiceClient{})
@@ -167,7 +151,7 @@ func TestEnsureDeployEntryImage_HealsPartialAndLeavesComplete(t *testing.T) {
 	const image = "ghcr.io/opencharly/immich-cdi:2026.328.1448"
 
 	t.Run("partial entry is healed", func(t *testing.T) {
-		dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{key: {ResolvedPort: []spec.PortPin{"2283:2283"}}}}
+		dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{key: {Publication: map[string]spec.PublicationRecord{"web": {Address: "127.0.0.1", Port: 42283, Mode: "derived"}}}}}
 		saveStub := &saveDeployStub{disk: dc}
 		saveStub.install(t)
 		if err := ensureDeployEntryImage(context.Background(), ex, &dc, key, image); err != nil {

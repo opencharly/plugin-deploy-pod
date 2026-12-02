@@ -26,6 +26,15 @@ func resolvePodAttachPlan(ctx context.Context, ex *sdk.Executor, box, instance s
 	return resolvePodCmdPlan(ctx, ex, box, instance, opts.Cmd, opts.CmdOpts)
 }
 
+// podShellPorts is what a throwaway `charly shell` container publishes: each provided endpoint's
+// guest port, rendered by buildShellArgs on the same host port at the bind address
+// (`127.0.0.1:8080:8080`), as the bare candy port lists did before D-PUB. It never reads a
+// deployment's recorded publications: those host ports belong to the running deployment, and a
+// shell beside it binding them would collide.
+func podShellPorts(meta *spec.BoxMetadata) []string {
+	return deploykit.ExposePorts(meta.Endpoint)
+}
+
 // resolvePodShellPlan resolves `charly shell`: exec into the running container (`<engine> exec -it`)
 // when it is up, else an ephemeral `<engine> run --rm -it` of the image.
 func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance string, cmd []string, opts spec.PodShellOpts) (*spec.PodLiveStdioPlan, error) {
@@ -43,7 +52,7 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 	volumes, bindMounts := img.volumes, img.bindMounts
 
 	uid, gid, home := meta.UID, meta.GID, meta.Home
-	ports, security, network := meta.Port, meta.Security, meta.Network
+	ports, security, network := podShellPorts(meta), meta.Security, meta.Network
 
 	shellCtrName := kit.ContainerNameInstance(box, instance)
 	shellAccepted := deploykit.AcceptedEnvSet(meta.EnvAccept, meta.EnvRequire)

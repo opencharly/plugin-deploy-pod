@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -331,9 +332,9 @@ func persistResourceCaps(ctx context.Context, ex *sdk.Executor, dc **deploykit.D
 	return nil
 }
 
-// resolveDeployPorts self-heals a nil/absent overlay (dc / dc.Deploy) exactly like
+// resolveDeployPublications self-heals a nil/absent overlay (dc / dc.Deploy) exactly like
 // persistResourceCaps above, then resolves and persists this deploy's ports via
-// kit.ResolveDeployPorts. Extracted from runConfig (config_setup.go) for direct unit testing —
+// deploykit.ResolveDeployPublications. Extracted from runConfig (config_setup.go) for direct unit testing —
 // task #19's regression: the pre-fix code guarded this block on `dc != nil && dc.Deploy != nil`
 // and SKIPPED port resolution entirely whenever no per-host overlay existed yet, which is exactly
 // the state of a fresh disposable check bed's XDG-isolated environment on its first-ever `charly
@@ -355,7 +356,7 @@ func persistResourceCaps(ctx context.Context, ex *sdk.Executor, dc **deploykit.D
 // refuses to write a file that holds an entry the loader cannot read. On a first-time
 // `charly config` every writer in this run creates the entry from nothing — ports, then resource
 // caps, then project-declared volumes — so without this the first writer leaves an unloadable
-// entry (`resolved_port:` with no `image:`) and the next one fails with "N deploy entr(y|ies) but
+// entry (a port record with no `image:`) and the next one fails with "N deploy entr(y|ies) but
 // only M load"; every retry recreates it. The deploy can never be configured
 // (opencharly/plugin-deploy-pod#93). It also heals an entry an older run left partial.
 //
@@ -381,45 +382,39 @@ func ensureDeployEntryImage(ctx context.Context, ex *sdk.Executor, dc **deployki
 	return nil
 }
 
-func resolveDeployPorts(ctx context.Context, ex *sdk.Executor, dc **deploykit.DeployConfig, key string, meta *spec.BoxMetadata, cliPins ...string) error {
-	containerPorts := kit.ContainerPortsFromMappings(meta.Port)
-	var resolved []string
-	// The ALLOCATION runs inside the locked cycle, against a freshly-read overlay — not just the
-	// write. kit.ResolveDeployPorts picks free host ports against OccupiedHostPorts(dc, key), so
-	// resolving against the caller's minutes-old snapshot would hand two concurrently-configuring
-	// beds the same host port even though the file write itself is serialized.
-	fresh, err := mutateDeploy(ctx, ex, "charly config resolve-ports", func(d *deploykit.DeployConfig) (bool, error) {
-		overlay := d.Deploy[key]
-		// The operator's own `-p` pins are part of the resolver's INPUT, not only of the
-		// post-resolution override merge: this resolution runs BEFORE config_setup.go applies
-		// c.Port, and the quadlet publishes ResolvedPort — so on a deploy's FIRST config a pin
-		// would otherwise be replaced by an auto-allocation, be accepted, printed, and silently
-		// dropped (plugin-deploy-pod#52). CLI pins go LAST so they win over an authored entry
-		// pin, matching kit.ApplyPortOverrides' precedence.
-		pins := append(append([]string{}, overlay.Port...), cliPins...)
-		if len(containerPorts) == 0 && len(pins) == 0 {
+// resolveDeployPublications realizes a deployment's publications (D-PUB-1..3) through the ONE sdk
+// resolver and records them as its `publication` state. The resolution runs INSIDE the locked
+// cycle, against a freshly-read overlay — not just the write — because a derived or `auto` port is
+// chosen against every other deployment's recorded ports, so resolving against the caller's
+// minutes-old snapshot could hand two concurrently-configuring beds one port.
+func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deploykit.DeployConfig, key string, meta *spec.BoxMetadata, cli map[string]spec.Publication) (map[string]spec.PublicationRecord, error) {
+	var realized map[string]spec.PublicationRecord
+	fresh, err := mutateDeploy(ctx, ex, "charly config publish", func(d *deploykit.DeployConfig) (bool, error) {
+		entry := d.Deploy[key]
+		publish := deploykit.DeploymentPublish(entry.Publish, cli, meta.Endpoint)
+		if len(publish) == 0 {
 			return false, nil
 		}
-		picked, rErr := kit.ResolveDeployPorts(containerPorts, pins, overlay.ResolvedPort, deploykit.OccupiedHostPorts(d, key))
+		recs, rErr := deploykit.ResolveDeployPublications(d, key, publish, meta.Endpoint)
 		if rErr != nil {
-			return false, fmt.Errorf("resolving deploy ports: %w", rErr)
+			return false, fmt.Errorf("publishing: %w", rErr)
 		}
-		if kit.SameStringSlice(overlay.ResolvedPort, picked) {
+		realized = recs
+		if reflect.DeepEqual(entry.Publication, recs) {
 			return false, nil
 		}
-		overlay.ResolvedPort = picked
-		d.Deploy[key] = overlay
-		resolved = picked
+		entry.Publication = recs
+		d.Deploy[key] = entry
 		return true, nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	*dc = fresh
-	if len(resolved) > 0 {
-		fmt.Fprintf(os.Stderr, "Resolved ports for %s: %s\n", key, strings.Join(resolved, ", "))
+	if len(realized) > 0 {
+		fmt.Fprintf(os.Stderr, "Published %s: %s\n", key, strings.Join(kit.PublishMappings(meta.Endpoint, realized), ", "))
 	}
-	return nil
+	return realized, nil
 }
 
 // loadProjectVolume resolves the deploy's PROJECT-declared `volume:` override — the entity as
@@ -491,7 +486,7 @@ func persistDeployVolumes(ctx context.Context, ex *sdk.Executor, dc **deploykit.
 // like overlay-key EXISTENCE or `len(overlay.Volume) == 0`. Both those proxies are ambiguous:
 // the SAME per-host overlay entry is ALSO written by unrelated Setup stages before
 // resolveDeployVolumes ever runs (the port-resolution block in config_setup.go creates the key
-// with a resolved ResolvedPort the moment a deploy has ANY container port, and
+// with its realized Publication the moment a deploy publishes ANY endpoint, and
 // persistResourceCaps writes it when a memory/cpu flag is set) — so "the key exists with an
 // empty Volume" is produced by BOTH "an unrelated write already happened" (project never
 // consulted; a project-declared volume on a PORTED deploy would be silently dropped on its
@@ -500,7 +495,7 @@ func persistDeployVolumes(ctx context.Context, ex *sdk.Executor, dc **deploykit.
 // `charly config`/`charly update` is the round-2 regression this fix ALSO must keep closed).
 // VolumeProjectChecked is the one bit that distinguishes them, set unconditionally by
 // persistDeployVolumes below on every project consult regardless of its result — mirroring
-// resolved_port/resolved_image's "charly-written state, never authored" pattern (R3, same shape).
+// publication/resolved_image's "charly-written state, never authored" pattern (R3, same shape).
 func resolveDeployVolumes(ctx context.Context, ex *sdk.Executor, c *spec.PodConfigSetupRequest, dc **deploykit.DeployConfig) ([]spec.DeployVolume, error) {
 	deployVolumes := parseVolumeFlags(c)
 	if len(deployVolumes) == 0 {
@@ -923,9 +918,10 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			}
 		}
 
+		published := dc.Deploy[key].Publication
 		var tunnelCfg *spec.TunnelConfig
 		if meta.Tunnel != nil {
-			if tc := deploykit.TunnelConfigFromMetadata(&meta); tc != nil {
+			if tc := deploykit.TunnelConfigFromMetadata(&meta, published); tc != nil {
 				tunnelCfg = tc
 			}
 		}
@@ -945,7 +941,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 		}
 
 		qcfg := deploykit.QuadletConfig{
-			BoxName: boxName, Instance: instance, ImageRef: imageRef, Home: meta.Home, Ports: meta.Port,
+			BoxName: boxName, Instance: instance, ImageRef: imageRef, Home: meta.Home, Ports: kit.PublishMappings(meta.Endpoint, published),
 			Volumes: volumes, BindMounts: bindMounts, GPU: detected.GPU, BindAddress: rt.BindAddress,
 			Tunnel: tunnelCfg, UID: meta.UID, GID: meta.GID, Env: envVars, EnvFile: quadletEnvFile,
 			Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
