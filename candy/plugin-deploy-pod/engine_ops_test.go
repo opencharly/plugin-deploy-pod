@@ -328,7 +328,6 @@ func TestPodUserNS_KeepIDIsTheCapabilityFact(t *testing.T) {
 // The assertion is on the argv the emitters really produce, not only on the predicate, so a call
 // site that forgets to consult it fails here.
 func TestPodUserNS_CDIDeviceRidesKeepID(t *testing.T) {
-	const binds = 1
 	bindMounts := []deploykit.ResolvedBindMount{{Name: "data", HostPath: "/srv/data", ContPath: "/data"}}
 	sel := selectionForTest(t, deploykit.Selection{}, "podman")
 
