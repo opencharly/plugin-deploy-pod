@@ -577,6 +577,16 @@ check-pod-cdi-userns:
 #   2. a disposable deploy whose recorded image IS a declared box must BUILD it
 #      (the build line appears), whatever the later check leg does.
 # ---------------------------------------------------------------------------
+# The REFUSE arm's subject: a pod whose image carries charly metadata but was built by a box this
+# project does NOT declare. The arm builds that image itself, from a scratch project that holds only
+# that box (`rebuild-boxless-subject`), so the deploy's recorded image, the image's
+# `ai.opencharly.box` label and the deploy key all name no box here — the three names the rebuild
+# looks for — and nothing is pulled from a registry.
+pod-rebuild-boxless:
+    pod:
+        image: rebuild-boxless-subject
+        disposable: true
+
 check-pod-rebuild-build:
     local:
         from: pod-cdi-keepid-template
@@ -596,9 +606,14 @@ check-pod-rebuild-build:
                 in_container: false
                 command: |
                     set -eu
-                    ${CHARLY_BIN} config pod-cdi-keepid-bind >/dev/null 2>&1 || { echo "config failed"; exit 1; }
+                    SUBJ="$PWD/.check/rebuild-boxless-project"
+                    mkdir -p "$SUBJ"
+                    printf '%s\n' 'rebuild-boxless-subject:' '    candy:' '        base: docker.io/library/fedora:43' '        build: [rpm]' '        distro: [fedora]' > "$SUBJ/charly.yml"
+                    ${CHARLY_BIN} -C "$SUBJ" box build rebuild-boxless-subject > .check/rebuild-boxless-build.log 2>&1 || { echo "the subject's local build failed"; tail -20 .check/rebuild-boxless-build.log; exit 1; }
+                    grep -E '^--- ' .check/rebuild-boxless-build.log
+                    ${CHARLY_BIN} config pod-rebuild-boxless > .check/rebuild-boxless-config.log 2>&1 || { echo "config failed"; tail -20 .check/rebuild-boxless-config.log; exit 1; }
                     set +e
-                    ${CHARLY_BIN} update pod-cdi-keepid-bind --build > .check/rebuild-refuse.log 2>&1
+                    ${CHARLY_BIN} update pod-rebuild-boxless --build > .check/rebuild-refuse.log 2>&1
                     rc=$?
                     set -e
                     grep -v '^plugin ' .check/rebuild-refuse.log | tail -3
@@ -642,7 +657,7 @@ check-pod-rebuild-build:
                 in_container: false
                 command: |
                     set -eu
-                    ${CHARLY_BIN} remove pod-cdi-keepid-bind >/dev/null 2>&1 || true
+                    ${CHARLY_BIN} remove pod-rebuild-boxless >/dev/null 2>&1 || true
                     ${CHARLY_BIN} remove pod-overlay-builder >/dev/null 2>&1 || true
                     echo REBUILD-CLEANED-UP
 
