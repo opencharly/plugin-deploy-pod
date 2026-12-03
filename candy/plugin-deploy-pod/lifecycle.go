@@ -428,9 +428,7 @@ func podPrepareVenue(ctx context.Context, exec *sdk.Executor, p lifecycleParams)
 			}
 			plans = append(plans, plan)
 		}
-		// The overlay's add_candy refs, scoped to the box they compose (deploykit.PlanAddCandyRefs, the
-		// ONE constructor; an unscoped ref collapses every deploy into one arbiter scope, #739).
-		breq := spec.BuildRequest{Boxes: []string{baseName}, ExtraCandyRefs: deploykit.PlanAddCandyRefs(plans, baseName), Dir: p.Dir}
+		breq := generateResolveRequest(plans, baseName, p.Dir)
 		breqJSON, merr := json.Marshal(breq)
 		if merr != nil {
 			return nil, fmt.Errorf("plugin-deploy-pod prepare-venue: marshal build-generate-resolve request: %w", merr)
@@ -723,4 +721,11 @@ func marshalReply(v any) (*pb.InvokeReply, error) {
 		return nil, err
 	}
 	return &pb.InvokeReply{ResultJson: b}, nil
+}
+
+// generateResolveRequest is prepare-venue's build:generate resolve request: the base box, the
+// overlay's add_candy refs scoped to that box (deploykit.PlanAddCandyRefs, the ONE constructor; an
+// unscoped ref collapses every deploy into one arbiter scope, #739), and the project dir.
+func generateResolveRequest(plans []*spec.InstallPlan, baseName, dir string) spec.BuildRequest {
+	return spec.BuildRequest{Boxes: []string{baseName}, ExtraCandyRefs: deploykit.PlanAddCandyRefs(plans, baseName), Dir: dir}
 }
