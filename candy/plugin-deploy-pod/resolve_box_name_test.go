@@ -225,3 +225,30 @@ func TestResolveDeployRefLocal_QualifiesTheBoxBuildRef(t *testing.T) {
 		})
 	}
 }
+
+// TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry: a box names no registry of its own
+// (D-CANDY-10, opencharly/spec#508). Even where a box still carries one, the ref is composed under
+// its namespace document's default.image_registry, the one publish home the box build also uses.
+// It FAILS on the former read, which preferred the box's own `registry:`.
+func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
+	const (
+		registry = "ghcr.io/opencharly"
+		leaf     = "check-k8s-deploy-app"
+	)
+	origConnect, origLoadUnified := projectConnect, loadUnifiedForBox
+	t.Cleanup(func() { projectConnect, loadUnifiedForBox = origConnect, origLoadUnified })
+
+	ns := &spec.UnifiedFile{Default: &spec.DocumentDefault{ImageRegistry: registry}}
+	ns.SetBox(leaf, spec.BoxConfig{Registry: "quay.io/elsewhere"})
+	project := &spec.UnifiedFile{Namespaces: map[string]*spec.UnifiedFile{"charly": ns}}
+	projectConnect = func(_ context.Context, _ *sdk.Executor, _ string, pre *spec.DeployPluginsConnectReply) error {
+		pre.Dir = "/project"
+		return nil
+	}
+	loadUnifiedForBox = func(_ context.Context, _ *sdk.Executor, _ string) (*spec.UnifiedFile, bool, error) {
+		return project, true, nil
+	}
+	if got := projectBoxRegistry(context.Background(), nil, "charly.check-sidecar-pod", "charly."+leaf); got != registry {
+		t.Fatalf("projectBoxRegistry = %q, want the namespace document's default.image_registry %q (a box's own registry is no publish home, D-CANDY-10)", got, registry)
+	}
+}

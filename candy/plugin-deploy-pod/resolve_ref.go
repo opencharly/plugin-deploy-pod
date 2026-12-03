@@ -186,8 +186,8 @@ func deployKeyToBoxLocal(ctx context.Context, ex *sdk.Executor, dc *deploykit.De
 
 // resolveDeployImageRef composes the image ref a pod deploy resolves to, from the BOX the deploy
 // names. It is the plugin side of the ONE box→image naming rule the host build path applies
-// (charly's resolveBoxImageRegistryName + ResolveShellImageRef): the box's OWN registry, falling
-// back to its NAMESPACE's default.image_registry, and the box LEAF.
+// (charly's resolveBoxImageRegistryName + ResolveShellImageRef): its NAMESPACE document's
+// default.image_registry (D-CANDY-10: nothing else names where a box is published) and the box LEAF.
 //
 // A namespace-qualified box ADDRESS is not an image repo. `charly.check-k8s-deploy-app` builds as
 // `ghcr.io/opencharly/check-k8s-deploy-app:<tag>`; composing `<address>:<tag>` hands the engine a
@@ -209,8 +209,9 @@ func resolveDeployImageRef(ctx context.Context, ex *sdk.Executor, deployKey, box
 	return kit.ResolveShellImageRef(projectBoxRegistry(ctx, ex, deployKey, boxRef), spec.LeafName(boxRef), tag)
 }
 
-// projectBoxRegistry returns the registry the BOX BUILD prefixes for boxRef: the box's own
-// `registry:`, else its NAMESPACE's `default.image_registry`, else "" (no registry). It reads the SAME
+// projectBoxRegistry returns the registry the BOX BUILD prefixes for boxRef: its NAMESPACE
+// document's `default.image_registry`, else "" (no registry). A box names no registry of its own
+// (D-CANDY-10, opencharly/spec#508). It reads the SAME
 // project the deploy-key→box rule reads, over the SAME reverse-channel loader seams
 // (projectConnect + loadUnifiedForBox), and folds the namespace tree through ProjectConfig.
 func projectBoxRegistry(ctx context.Context, ex *sdk.Executor, deployKey, boxRef string) string {
@@ -226,21 +227,18 @@ func projectBoxRegistry(ctx context.Context, ex *sdk.Executor, deployKey, boxRef
 	if cfg == nil {
 		return ""
 	}
-	img, nsCfg, ok := cfg.ResolveBoxRef(boxRef)
+	_, nsCfg, ok := cfg.ResolveBoxRef(boxRef)
 	if !ok {
 		// The project deploy map's `image:` can carry the box's LEAF (the bed declares
 		// `image: check-k8s-deploy-app` while the box lives in the `charly` namespace). A bare
 		// leaf does not resolve from the ROOT Config, so discover its namespaced address first —
 		// the same discovery the host build path uses (Config.FindBoxByLeaf).
 		if qualified, found := cfg.FindBoxByLeaf(spec.LeafName(boxRef)); found {
-			img, nsCfg, ok = cfg.ResolveBoxRef(qualified)
+			_, nsCfg, ok = cfg.ResolveBoxRef(qualified)
 		}
 	}
 	if !ok {
 		return ""
-	}
-	if img.Registry != "" {
-		return img.Registry
 	}
 	// The box's namespace document's default.image_registry (D-CANDY-10), as the config this
 	// resolver is handed carries it — the same leg as sdk/buildkit's ResolveBox.
