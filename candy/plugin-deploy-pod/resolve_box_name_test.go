@@ -160,22 +160,15 @@ func TestResolveBaseBoxName_QualifiedDeployKeyResolvesProjectImage(t *testing.T)
 	})
 }
 
-// TestResolveDeployRefLocal_QualifiesTheBoxBuildRef is the R7 regression for the config half of
-// the R10 failure measured on run 2026.307.2336 (`charly.check-sidecar-pod`):
-//
-//	ensure-image: building charly.check-k8s-deploy-app locally
-//	charly: error: ... image not found in local storage:
-//	  charly.check-k8s-deploy-app:charly.check-sidecar-pod-2026.307.2336
-//
-// The deploy-add step had persisted the deploy entry with the NAMESPACE-QUALIFIED BOX ADDRESS
-// (`charly.check-k8s-deploy-app`) in `image:` — a value that names a box, not an image repo. The
-// config resolver composed `<box address>:<tag>` and handed it to ensure-image. The image the
-// build had actually produced is `ghcr.io/opencharly/check-k8s-deploy-app:<tag>`: the box LEAF
-// under its NAMESPACE's default.image_registry.
+// TestResolveDeployRefLocal_QualifiesTheBoxBuildRef: a deploy entry's `image:` may carry the
+// NAMESPACE-QUALIFIED BOX ADDRESS (`charly.check-k8s-deploy-app`) or the bare leaf — values that
+// name a box, not an image repo. The config resolver composes the ref the box build produces:
+// the box LEAF under its NAMESPACE document's default.image_registry
+// (`ghcr.io/opencharly/check-k8s-deploy-app:<tag>`), never `<box address>:<tag>`, which names an
+// image nothing built.
 //
 // This is the plugin side of the ONE box→image naming rule the host build path applies
-// (resolveBoxImageRegistryName + ResolveShellImageRef). It FAILS without the fix: the ref comes
-// back as the bare namespace-qualified address.
+// (resolveBoxImageRegistryName + ResolveShellImageRef).
 func TestResolveDeployRefLocal_QualifiesTheBoxBuildRef(t *testing.T) {
 	const (
 		registry = "ghcr.io/opencharly"
@@ -226,10 +219,10 @@ func TestResolveDeployRefLocal_QualifiesTheBoxBuildRef(t *testing.T) {
 	}
 }
 
-// TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry: a box names no registry of its own
-// (D-CANDY-10, opencharly/spec#508). Even where a box still carries one, the ref is composed under
-// its namespace document's default.image_registry, the one publish home the box build also uses.
-// It FAILS on the former read, which preferred the box's own `registry:`.
+// TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry: the registry is the namespace
+// document's default.image_registry even for a box that carries a `registry:` field, because
+// nothing but the effective image_registry names where a box is published (D-CANDY-10), and the
+// box build publishes under the same one.
 func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 	const (
 		registry = "ghcr.io/opencharly"
