@@ -42,9 +42,11 @@ discover:
 # ARM 1's entity: the ref is ABSENT BY CONSTRUCTION (a tag that does not exist), so the ensure leg
 # always fires and the arm is idempotent — unlike a real public ref, which the first run would pull
 # into the store and every later run would then short-circuit past.
-# The overlay builder bed's BASE and its npm builder box: both built LOCALLY from a public base, so
-# the bed needs no registry auth (opencharly/plugin-deploy-pod#65 blocks published images). `produce:`
-# names what the image can build; its `candy:` list is what installs that toolchain.
+# The overlay builder bed's BASE and its npm builder box: both built LOCALLY from a public upstream
+# base, because a bed's subject must be buildable from the bed's own project — no opencharly test
+# pulls an opencharly image from a registry. `pod-ensure-gate-present` and the secret-diagnostic
+# subject reuse this base too. `produce:` names what the image can build; its `candy:` list is what
+# installs that toolchain.
 overlay-base:
     candy:
         base: docker.io/library/fedora:43
@@ -67,13 +69,13 @@ pod-ensure-gate-absent:
         image: docker.io/library/busybox:zzz-ensure-gate-does-not-exist
         disposable: true
 
-# ARM 2's entity: an image PROVISIONED from a PUBLIC registry by a pinned, immutable tag, carrying
-# charly's embedded metadata, so the whole `charly config` path completes and the short-circuit
-# branch is what runs. Provisioning is what makes this arm hermetic: nothing here depends on an
-# image some other repo happened to leave in a local store.
+# ARM 2's entity: an image the arm BUILDS LOCALLY from this project's own recipe (`overlay-base`),
+# carrying charly's embedded metadata, so the whole `charly config` path completes and the
+# short-circuit branch is what runs. The local build is what makes this arm hermetic: nothing here
+# depends on a registry, or on an image some other repo happened to leave in a local store.
 pod-ensure-gate-present:
     pod:
-        image: ghcr.io/opencharly/check-firecracker-app:2026.287.1522
+        image: overlay-base
         disposable: true
 
 pod-overlay-builder:
@@ -211,10 +213,13 @@ check-pod-ensure-gate:
                     LOG="$PWD/.check/pod-config-present.log"; mkdir -p "$(dirname "$LOG")"
                     arms() {
                     echo "== the binary under test is ${CHARLY_BIN} ($(${CHARLY_BIN} version 2>/dev/null | tail -1))"
-                    # PROVISION FIRST — the arm is hermetic only because the image comes from a PUBLIC
-                    # registry by a pinned tag, and the provision is idempotent (a present image is a
-                    # no-op). A clean machine pulls it here; nothing is assumed to be lying around.
-                    ${CHARLY_BIN} box pull ghcr.io/opencharly/check-firecracker-app:2026.287.1522 2>&1 | tail -2
+                    # PROVISION FIRST — the arm is hermetic only because the image is BUILT here from
+                    # the project's own recipe, and the build is idempotent (a current image is a
+                    # cache hit). A clean machine builds it; nothing is pulled or assumed present.
+                    ${CHARLY_BIN} box build overlay-base > "$LOG.build" 2>&1; brc=$?
+                    grep -E '^--- ' "$LOG.build" || true
+                    echo "== charly box build rc=$brc"
+                    [ "$brc" = "0" ] || { echo "the local build of the arm's image failed ($brc)"; tail -20 "$LOG.build"; exit 1; }
                     ${CHARLY_BIN} config pod-ensure-gate-present > "$LOG.raw" 2>&1; rc=$?
                     grep -Ev '^plugin ' "$LOG.raw" | tail -8 || true
                     echo "== charly config rc=$rc"
@@ -222,7 +227,7 @@ check-pod-ensure-gate:
                     echo "== PE-CONFIG-OK"
                     }
                     if arms >"$LOG" 2>&1; then :; else rc=$?; cat "$LOG"; exit $rc; fi
-                    grep -q 'check-firecracker-app:2026.287.1522 present' "$LOG" || { echo "the provision leg did not report the published image present — the arm's input is not established"; cat "$LOG"; exit 1; }
+                    grep -q 'charly box build rc=0' "$LOG" || { echo "the arm's image was not built locally — its input is not established"; cat "$LOG"; exit 1; }
                     grep -q 'charly config rc=0' "$LOG" || { echo "the command's own exit status is not in the evidence"; cat "$LOG"; exit 1; }
                     cat "$LOG"
                     echo PE-CONFIG-OK
@@ -244,16 +249,26 @@ check-pod-ensure-gate:
 # ARM B — store readable, coordinate empty: the config backend over an empty XDG config dir, so the
 # store answers "not stored" (`default`) rather than "cannot be read".
 #
-# THE SUBJECT'S IMAGE MUST BE PRESENT LOCALLY, and that is stated rather than hidden: the org's
-# ghcr packages refuse ANONYMOUS pulls (measured 2026-11-16 — `ghcr.io/token?scope=repository:
-# opencharly/<any>:pull` answers HTTP 403, which is also why the sibling `check-pod-ensure-gate`
-# arm that PULLS `check-firecracker-app` cannot run on a clean host). This bed therefore asserts the
-# MESSAGE, not image provisioning, and needs an image whose labels carry `secret_require` with a
-# `key:` override — `ghcr.io/opencharly/owui-qdrant-proof` is that image where the umbrella's own bed
-# has already produced it. Making the subject pullable is opencharly/plugin-deploy-pod#65.
+# THE SUBJECT IS BUILT LOCALLY by the bed's first step, from a recipe in this project: the bed needs
+# an image whose labels carry a `secret_require` with a `key:` override, and `layer-qdrant` is the
+# candy that declares exactly that (`QDRANT__SERVICE__API_KEY` at `charly/api-key/qdrant`; a pod
+# deploy generates a value only under `--password=auto`, which this bed never passes). The subject
+# was once a registry ref to an ad-hoc proof image that no recipe produced and that was never
+# published, so the bed could only pull it and failed on any host that did not already hold it
+# (opencharly/plugin-deploy-pod#48, #65). The step builds before the arms run because the pod
+# config's own build fallback cannot yet find an image it has just built (reported with #65).
+secret-diag-box:
+    candy:
+        description: |-
+            Subject image for the secret-diagnostic bed: this project's `overlay-base` plus the
+            `layer-qdrant` candy, whose `secret_require` names the coordinate the bed asserts on.
+        base: overlay-base
+        candy:
+            - '@github.com/opencharly/layer-qdrant:v2026.320.0515'
+
 pod-secret-diag:
     pod:
-        image: ghcr.io/opencharly/owui-qdrant-proof:2026.319.0931
+        image: secret-diag-box
         disposable: true
 
 pod-secret-diag-template:
@@ -272,6 +287,23 @@ check-pod-secret-diagnostic:
         disposable: true
         lifecycle: test
         plan:
+            - check: the subject image is BUILT LOCALLY from this project's recipe before either arm
+                  configures it, so the bed pulls nothing and assumes nothing is already present
+              id: pd-secret-subject-built
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: PD-SUBJECT-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    LOG="$PWD/.check/pod-secret-subject-build.log"; mkdir -p "$(dirname "$LOG")"
+                    ${CHARLY_BIN} box build secret-diag-box > "$LOG" 2>&1 || { echo "the local build of the subject failed"; tail -20 "$LOG"; exit 1; }
+                    grep -E '^--- ' "$LOG"
+                    ${CHARLY_BIN} box inspect secret-diag-box > /dev/null
+                    echo PD-SUBJECT-OK
             - check: the missing-required-secret report names the queried coordinate, says when the
                   store could not be READ (no store-it advice), and keeps the store-it advice only for
                   a readable store whose coordinate is empty
@@ -292,13 +324,13 @@ check-pod-secret-diagnostic:
                     echo "== the binary under test is ${CHARLY_BIN} ($(${CHARLY_BIN} version 2>/dev/null | tail -1))"
                     echo "== ARM A — store UNREADABLE (keyring backend, session bus absent)"
                     if DBUS_SESSION_BUS_ADDRESS="unix:path=$PWD/.check/pod-secret-diag-absent-bus" \
-                       CHARLY_SECRET_BACKEND=keyring ${CHARLY_BIN} config pod-secret-diag -e WEBUI_ADMIN_EMAIL=bed@example.com >"$LOG.a" 2>&1; then
+                       CHARLY_SECRET_BACKEND=keyring ${CHARLY_BIN} config pod-secret-diag >"$LOG.a" 2>&1; then
                       echo "arm A rc=0 — the config did NOT stop on a required unresolvable secret"; fi
                     echo "arm A rc=$?"
                     grep -Ev '^plugin ' "$LOG.a" | tail -26 || true
                     echo "== ARM B — store READABLE, coordinate EMPTY (config backend, empty XDG)"
                     if XDG_CONFIG_HOME="$PWD/.check/pod-secret-diag-empty-xdg" CHARLY_SECRET_BACKEND=config \
-                       ${CHARLY_BIN} config pod-secret-diag -e WEBUI_ADMIN_EMAIL=bed@example.com >"$LOG.b" 2>&1; then
+                       ${CHARLY_BIN} config pod-secret-diag >"$LOG.b" 2>&1; then
                       echo "arm B rc=0 — the config did NOT stop on a required unresolvable secret"; fi
                     echo "arm B rc=$?"
                     grep -Ev '^plugin ' "$LOG.b" | tail -26 || true
@@ -347,16 +379,17 @@ check-pod-secret-diagnostic:
 # rebuild half is the R10 fresh rebuild: the unit is destroyed, regenerated from a fresh resolve and
 # the container recreated, and the same assertions must hold again.
 # ---------------------------------------------------------------------------
-# The bed's fixture IMAGE: the published arch base (the tag the registry actually carries —
-# 2026.323.1515 was never published; opencharly/plugin-deploy-pod#103) plus the one layer that
-# declares the `probe` volume's container path. The deploy cannot author that path any more
-# (D-VOL-2): it places the declared volume's backing and host only.
+# The bed's fixture IMAGE, BUILT LOCALLY: the upstream Arch base (the same pinned quay.io tag
+# distro-arch's `arch` box starts from) plus the one layer that declares the `probe` volume's
+# container path. It no longer starts from a prebuilt `ghcr.io/opencharly/arch` image, so the bed
+# pulls no opencharly image (opencharly/plugin-deploy-pod#48). The deploy cannot author the path
+# any more (D-VOL-2): it places the declared volume's backing and host only.
 arch-cdi-probe:
     candy:
         description: |-
-            Fixture image for the CDI keep-id bed: the published arch base plus the layer that
+            Fixture image for the CDI keep-id bed: the upstream Arch base plus the layer that
             declares the `probe` volume's container path, so the deploy places only the bind.
-        base: ghcr.io/opencharly/arch:2026.307.1828
+        base: quay.io/archlinux/archlinux:base-20260719.0.558306
         build: [pac]
         distro: [arch]
         candy:
@@ -394,7 +427,7 @@ check-pod-cdi-userns:
         disposable: true
         lifecycle: test
         plan:
-            - check: the fixture image resolves — the published arch base plus the layer declaring the probe volume's container path
+            - check: the fixture image builds locally — the upstream Arch base plus the layer declaring the probe volume's container path
               id: cdi-fixture-image-present
               context: [runtime]
               timeout: 1800s
