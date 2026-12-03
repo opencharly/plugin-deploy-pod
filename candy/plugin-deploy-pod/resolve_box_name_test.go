@@ -171,7 +171,7 @@ func TestResolveBaseBoxName_QualifiedDeployKeyResolvesProjectImage(t *testing.T)
 // (`charly.check-k8s-deploy-app`) in `image:` — a value that names a box, not an image repo. The
 // config resolver composed `<box address>:<tag>` and handed it to ensure-image. The image the
 // build had actually produced is `ghcr.io/opencharly/check-k8s-deploy-app:<tag>`: the box LEAF
-// under its NAMESPACE's defaults.registry.
+// under its NAMESPACE's default.image_registry.
 //
 // This is the plugin side of the ONE box→image naming rule the host build path applies
 // (resolveBoxImageRegistryName + ResolveShellImageRef). It FAILS without the fix: the ref comes
@@ -188,8 +188,8 @@ func TestResolveDeployRefLocal_QualifiesTheBoxBuildRef(t *testing.T) {
 	})
 
 	// The project the build ran against: the box lives in the `charly` namespace, whose
-	// defaults.registry is the prefix the build applied.
-	ns := &spec.UnifiedFile{Defaults: spec.BoxConfig{Registry: registry}}
+	// default.image_registry is the prefix the build applied.
+	ns := &spec.UnifiedFile{Default: &spec.DocumentDefault{ImageRegistry: registry}}
 	ns.SetBox(leaf, spec.BoxConfig{})
 	project := &spec.UnifiedFile{Namespaces: map[string]*spec.UnifiedFile{"charly": ns}}
 	projectConnect = func(_ context.Context, _ *sdk.Executor, _ string, pre *spec.DeployPluginsConnectReply) error {

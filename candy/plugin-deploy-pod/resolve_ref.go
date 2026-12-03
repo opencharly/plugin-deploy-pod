@@ -26,7 +26,7 @@ import (
 // The BOX NAME follows the former host resolvers' two-tier semantics: per-host Image (DeployKey
 // then bare key) → project Deploy[box].Image → the key itself. The IMAGE REF is composed from that
 // box by the ONE build-path rule (resolveDeployImageRef): box registry → namespace
-// defaults.registry → box LEAF, so a namespace-qualified box ADDRESS is never handed to the engine
+// default.image_registry → box LEAF, so a namespace-qualified box ADDRESS is never handed to the engine
 // as an image repo. The add_candy-overlay resolved_image preference still wins over the base-name
 // resolution (DeployKey then bare key), gated on the overlay image actually existing locally.
 
@@ -187,7 +187,7 @@ func deployKeyToBoxLocal(ctx context.Context, ex *sdk.Executor, dc *deploykit.De
 // resolveDeployImageRef composes the image ref a pod deploy resolves to, from the BOX the deploy
 // names. It is the plugin side of the ONE box→image naming rule the host build path applies
 // (charly's resolveBoxImageRegistryName + ResolveShellImageRef): the box's OWN registry, falling
-// back to its NAMESPACE's defaults.registry, and the box LEAF.
+// back to its NAMESPACE's default.image_registry, and the box LEAF.
 //
 // A namespace-qualified box ADDRESS is not an image repo. `charly.check-k8s-deploy-app` builds as
 // `ghcr.io/opencharly/check-k8s-deploy-app:<tag>`; composing `<address>:<tag>` hands the engine a
@@ -210,7 +210,7 @@ func resolveDeployImageRef(ctx context.Context, ex *sdk.Executor, deployKey, box
 }
 
 // projectBoxRegistry returns the registry the BOX BUILD prefixes for boxRef: the box's own
-// `registry:`, else its NAMESPACE's `defaults.registry`, else "" (no registry). It reads the SAME
+// `registry:`, else its NAMESPACE's `default.image_registry`, else "" (no registry). It reads the SAME
 // project the deploy-key→box rule reads, over the SAME reverse-channel loader seams
 // (projectConnect + loadUnifiedForBox), and folds the namespace tree through ProjectConfig.
 func projectBoxRegistry(ctx context.Context, ex *sdk.Executor, deployKey, boxRef string) string {
@@ -242,8 +242,10 @@ func projectBoxRegistry(ctx context.Context, ex *sdk.Executor, deployKey, boxRef
 	if img.Registry != "" {
 		return img.Registry
 	}
-	if nsCfg != nil {
-		return nsCfg.Defaults.Registry
+	// The box's namespace document's default.image_registry (D-CANDY-10), as the config this
+	// resolver is handed carries it — the same leg as sdk/buildkit's ResolveBox.
+	if nsCfg != nil && nsCfg.Default != nil {
+		return string(nsCfg.Default.ImageRegistry)
 	}
 	return ""
 }

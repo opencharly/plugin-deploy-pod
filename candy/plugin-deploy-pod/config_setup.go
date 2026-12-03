@@ -305,7 +305,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	}
 
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
-	// box→image naming rule (box registry → namespace defaults.registry → the box LEAF) BEFORE
+	// box→image naming rule (box registry → namespace default.image_registry → the box LEAF) BEFORE
 	// ensure-image/ExtractMetadata run. Qualifying it again here from the IMAGE's OCI label would
 	// be a second naming rule applied after the existence check — the shape that produced
 	// `image not found in local storage: charly.check-k8s-deploy-app:<tag>` (#44).
