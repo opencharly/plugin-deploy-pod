@@ -238,14 +238,31 @@ func TestDeliverSecretEnvIsANoOpWhenNoCandyAsks(t *testing.T) {
 	candies := map[string]spec.CandyReader{
 		"svc-secret": deploykit.NewSpecCandyModel(spec.CandyModel{Name: "svc-secret"}, spec.CandyView{}),
 	}
-	if got := deploykit.SelectCandiesForPlans(plans, candies); len(got) != 1 {
-		t.Fatalf("fixture: the selected candy set = %d, want 1 — the test must exercise the selection, not skip it", len(got))
+	if got, err := deploykit.SelectCandiesForPlans(plans, candies); err != nil || len(got) != 1 {
+		t.Fatalf("fixture: the selected candy set = %d (%v), want 1 — the test must exercise the selection, not skip it", len(got), err)
 	}
-	deliverSecretEnv(plans, candies, cred)
+	if err := deliverSecretEnv(plans, candies, cred); err != nil {
+		t.Fatalf("deliverSecretEnv: %v", err)
+	}
 	if consulted {
 		t.Fatalf("the credential store was consulted although no candy asks for a secret (D-SEC-1: ask nothing, hold nothing)")
 	}
 	assertNoSecretValueInAnOpEnv(t, plans)
 	assertOverlaySetHasCompiledFileStep(t, plans)
 	assertCompilerStepOrderIsPreserved(t, plans)
+}
+
+// TestDeliverSecretEnvRefusesAMissingAddCandy: an add_candy the envelope does not hold is an ERROR
+// the overlay returns, never a silent skip that drops that candy's secret delivery (the
+// opencharly/plugin-fleet#70 class, here on the overlay path).
+func TestDeliverSecretEnvRefusesAMissingAddCandy(t *testing.T) {
+	plans := overlayFixture() // its plans add the candy svc-secret
+	cred := deploykit.CredentialAccess{Resolve: func(envVar, service, key, defaultVal string) (string, string) {
+		t.Fatalf("the credential store was consulted for %q although the selection must fail first", envVar)
+		return "", ""
+	}}
+	err := deliverSecretEnv(plans, map[string]spec.CandyReader{}, cred)
+	if err == nil || !strings.Contains(err.Error(), "svc-secret") {
+		t.Fatalf("deliverSecretEnv with svc-secret missing from the envelope = %v, want an error naming svc-secret", err)
+	}
 }

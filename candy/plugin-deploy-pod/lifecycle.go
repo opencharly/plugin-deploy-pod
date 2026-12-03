@@ -428,12 +428,9 @@ func podPrepareVenue(ctx context.Context, exec *sdk.Executor, p lifecycleParams)
 			}
 			plans = append(plans, plan)
 		}
-		overlayCandies := collectOverlayCandies(plans)
-		extraRefs := make([]spec.ExtraCandyRef, 0, len(overlayCandies))
-		for _, r := range overlayCandies {
-			extraRefs = append(extraRefs, spec.ExtraCandyRef{Ref: r})
-		}
-		breq := spec.BuildRequest{Boxes: []string{baseName}, ExtraCandyRefs: extraRefs, Dir: p.Dir}
+		// The overlay's add_candy refs, scoped to the box they compose (deploykit.PlanAddCandyRefs, the
+		// ONE constructor; an unscoped ref collapses every deploy into one arbiter scope, #739).
+		breq := spec.BuildRequest{Boxes: []string{baseName}, ExtraCandyRefs: deploykit.PlanAddCandyRefs(plans, baseName), Dir: p.Dir}
 		breqJSON, merr := json.Marshal(breq)
 		if merr != nil {
 			return nil, fmt.Errorf("plugin-deploy-pod prepare-venue: marshal build-generate-resolve request: %w", merr)

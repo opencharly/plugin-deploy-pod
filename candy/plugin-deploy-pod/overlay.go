@@ -105,7 +105,9 @@ func buildOverlay(ctx context.Context, exec *sdk.Executor, reply spec.OverlayBui
 	// host-side from charly/enc.go + charly/layer_secrets.go + charly/build_overlay.go, which are
 	// DELETED in that cutover). NAMED so the behaviour has a call site a test can drive:
 	// `deliverSecretEnv` below is the whole of this step, and the harness exercises it.
-	deliverSecretEnv(plans, dg.Candies, deploykit.CredentialAccessViaExecutor(ctx, exec))
+	if err := deliverSecretEnv(plans, dg.Candies, deploykit.CredentialAccessViaExecutor(ctx, exec)); err != nil {
+		return "", fmt.Errorf("overlay secrets: %w", err)
+	}
 
 	overlayCandies := collectOverlayCandies(plans)
 
@@ -457,9 +459,13 @@ func tagDeployAlias(ctx context.Context, exec *sdk.Executor, reply spec.OverlayB
 // What the harness pins, given no candy asks for a secret (the state of the tree: no candy authors
 // `use: secret:`, measured 0), is that the step is a NO-OP: the credential store is never consulted,
 // no environment key is added, and the compiler's FileSteps and their order are untouched.
-func deliverSecretEnv(plans []*spec.InstallPlan, candies map[string]spec.CandyReader, cred deploykit.CredentialAccess) {
-	candyList := deploykit.SelectCandiesForPlans(plans, candies)
+func deliverSecretEnv(plans []*spec.InstallPlan, candies map[string]spec.CandyReader, cred deploykit.CredentialAccess) error {
+	candyList, err := deploykit.SelectCandiesForPlans(plans, candies)
+	if err != nil {
+		return err
+	}
 	deploykit.InjectSecretsIntoPlans(plans, deploykit.ResolveSecretForCandy(candyList, cred))
+	return nil
 }
 
 // collectOverlayCandies returns the set of candy names declared as add_candy in any plan's meta.
