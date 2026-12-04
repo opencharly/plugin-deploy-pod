@@ -15,7 +15,7 @@ import (
 // resolve_ref.go — the deploy-key→(box-name, image-ref) resolution the pod config/start paths do,
 // resolved PLUGIN-SIDE (the deploy-config-resolve reverse-leg SEAM COLLAPSE, #55 Cone A Unit 2).
 // The former host seam and its three host-side resolvers (charly/deploy.go, charly/host_build_pod_config_seams.go)
-// are DELETED — see the CHANGELOG for the retired names. This file self-resolves using only what a
+// are DELETED; the merging PR's body names the retired ones. This file self-resolves using only what a
 // plugin can reach placement-invariantly:
 //   - the per-host deploy overlay via the EXISTING "pod-config-load-deploy" seam (loadDeploy → dc),
 //   - the PROJECT fallback via the shared loaderkit.LoadUnifiedViaExecutor helper + the
