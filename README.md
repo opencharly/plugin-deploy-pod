@@ -70,7 +70,7 @@ my-deploy:
   (the project/ref/sidecar resolution), `schema/pod.cue` (the self-contained
   `#DeployPodPlugin`), the Go tests, `cmd/serve/main.go`.
 - `charly.yml` — the root project manifest (`discover: candy`).
-- `.github/workflows/tag-on-merge.yml` — CalVer tag + `CHANGELOG/` on merge.
+- `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 
 ## Related
 

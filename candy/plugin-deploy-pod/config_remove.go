@@ -76,7 +76,7 @@ func runPodConfigRemove(ctx context.Context, ex *sdk.Executor, c *spec.PodConfig
 		// `charly config remove` ONLY disables the service — the emitted unit file remains,
 		// so the deploy stays configured and can be started again. `charly remove` is the
 		// complete teardown that deletes the unit and reloads systemd
-		// (charly/CHANGELOG/2026.221.2032.md).
+		// (opencharly/charly `v2026.221.2032`).
 		fmt.Fprintf(os.Stderr, "Disabled %s\n", svc)
 		return nil
 	}
