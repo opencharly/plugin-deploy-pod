@@ -305,10 +305,10 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	}
 
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
-	// box→image naming rule (box registry → namespace defaults.registry → the box LEAF) BEFORE
-	// ensure-image/ExtractMetadata run. Qualifying it again here from the IMAGE's OCI label would
-	// be a second naming rule applied after the existence check — the shape that produced
-	// `image not found in local storage: charly.check-k8s-deploy-app:<tag>` (#44).
+	// box→image naming rule (the namespace document's default.image_registry, then the box LEAF)
+	// BEFORE ensure-image/ExtractMetadata run. Qualifying it again here from the IMAGE's OCI label
+	// would be a second naming rule applied after the existence check, naming a ref the build
+	// never produced.
 
 	// Reconcile every named volume's ROOT ownership to the deploy's runtime user (volume_root.go). A
 	// volume first populated from an image whose directory was root-owned keeps that root ownership
