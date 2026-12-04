@@ -788,7 +788,8 @@ func provisionData(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntim
 // the HOST-resolved charly binary path (resolveHostCharlyBin, threaded from the caller's own
 // c.HostEnvJSON) — never re-derived here via os.Executable(), which would resolve to the PLUGIN
 // binary for this out-of-process placement (the same bug class documented on resolveHostCharlyBin).
-func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, skipBox string, charlyBin string) error {
+// charlyEnv is the caller's deploykit.UnitCharlyEnv, carried into every rewritten unit.
+func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, skipBox string, charlyBin string, charlyEnv []string) error {
 	// loaderkit.LoadHostDeployConfigViaExecutor (#55 coneC Unit C2 — this retired the former
 	// host deploy-config loader-seam round-trip): the cycle-free plugin-side overlay
 	// read, byte-identical to the 8 sibling rewires (plugin-deploy/ephemeral, plugin-pod/enc_cmd,
@@ -945,7 +946,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			Volumes: volumes, BindMounts: bindMounts, GPU: detected.GPU, BindAddress: rt.BindAddress,
 			Tunnel: tunnelCfg, UID: meta.UID, GID: meta.GID, Env: envVars, EnvFile: quadletEnvFile,
 			Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
-			Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin,
+			Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
 			EncryptedMounts: deploykit.HasEncryptedBindMounts(bindMounts), KeyringBackend: isKeyring,
 			PodName: podName, Sidecar: resolvedSidecars,
 		}

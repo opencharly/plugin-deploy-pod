@@ -425,6 +425,12 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	}
 
 	charlyBin := resolveHostCharlyBin(c.HostEnvJSON)
+	// The unit's encrypted-mount ExecStartPre runs charly under the systemd user manager, so it
+	// carries what `charly config mount` resolves, as THIS deploy resolves it.
+	charlyEnv, err := deploykit.UnitCharlyEnv(ctx, rt.EncryptedStoragePath)
+	if err != nil {
+		return fmt.Errorf("the %s unit's charly environment: %w", c.Box, err)
+	}
 
 	deploySidecarsRaw := map[string]json.RawMessage{}
 	if dc != nil {
@@ -466,7 +472,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		BindMounts: bindMounts, GPU: detected.GPU, BindAddress: rt.BindAddress, Tunnel: tunnelCfg,
 		UID: uid, GID: gid, Env: envVars, EnvFile: quadletEnvFile, Instance: c.Instance,
 		Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
-		Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin,
+		Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
 		EncryptedMounts: deploykit.HasEncryptedBindMounts(bindMounts), KeyringBackend: isKeyring,
 		PodName: podName, Sidecar: resolvedSidecars,
 	}
@@ -623,7 +629,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	}
 
 	if c.UpdateAll {
-		if err := updateAllDeployedQuadlets(ctx, ex, rt, spec.DeployKey(c.Box, c.Instance), charlyBin); err != nil {
+		if err := updateAllDeployedQuadlets(ctx, ex, rt, spec.DeployKey(c.Box, c.Instance), charlyBin, charlyEnv); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not update all quadlets: %v\n", err)
 		}
 	}
