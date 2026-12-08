@@ -38,7 +38,7 @@ func TestResolveDeployPublications_NilOverlaySiblingsDeriveDistinctPorts(t *test
 	var dc *deploykit.DeployConfig // nil: no per-host overlay yet — a fresh bed's first config
 
 	key1 := spec.DeployKey("check-tunnel-pod", "")
-	r1, err := resolveDeployPublications(context.Background(), ex, &dc, key1, meta, nil)
+	r1, err := resolveDeployPublications(context.Background(), ex, &dc, key1, meta, map[string]spec.Publication{"web": {}})
 	if err != nil {
 		t.Fatalf("resolveDeployPublications() [first call, nil overlay] error = %v", err)
 	}
@@ -50,7 +50,7 @@ func TestResolveDeployPublications_NilOverlaySiblingsDeriveDistinctPorts(t *test
 	}
 
 	key2 := spec.DeployKey("check-stepkind-emit-pod", "")
-	r2, err := resolveDeployPublications(context.Background(), ex, &dc, key2, meta, nil)
+	r2, err := resolveDeployPublications(context.Background(), ex, &dc, key2, meta, map[string]spec.Publication{"web": {}})
 	if err != nil {
 		t.Fatalf("resolveDeployPublications() [second call, sibling key, same dc] error = %v", err)
 	}
@@ -75,7 +75,7 @@ func TestResolveDeployPublications_NilDcPointerSelfHeals(t *testing.T) {
 
 	var dc *deploykit.DeployConfig
 	key := spec.DeployKey("check-preempt-arbiter-pod", "")
-	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, nil); err != nil {
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, map[string]spec.Publication{"web": {}}); err != nil {
 		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	if dc == nil || dc.Deploy == nil {
@@ -130,7 +130,7 @@ func TestEnsureDeployEntryImage_FirstConfigStaysWritable(t *testing.T) {
 	}
 
 	// The writers that follow in the same run must preserve it.
-	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 2283, Transport: "tcp"}}}, nil); err != nil {
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 2283, Transport: "tcp"}}}, map[string]spec.Publication{"web": {}}); err != nil {
 		t.Fatalf("resolveDeployPublications() after ensure error = %v", err)
 	}
 	entry = dc.Deploy[key]

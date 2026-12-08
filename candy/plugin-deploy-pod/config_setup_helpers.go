@@ -391,7 +391,7 @@ func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deplo
 	var realized map[string]spec.PublicationRecord
 	fresh, err := mutateDeploy(ctx, ex, "charly config publish", func(d *deploykit.DeployConfig) (bool, error) {
 		entry := d.Deploy[key]
-		publish := deploykit.DeploymentPublish(entry.Publish, cli, meta.Endpoint)
+		publish := deploykit.DeploymentPublish(entry.Publish, cli)
 		if len(publish) == 0 {
 			return false, nil
 		}

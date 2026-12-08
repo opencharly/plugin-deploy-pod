@@ -164,7 +164,7 @@ func TestResolveDeployMounts_PullFillsBindNoClobber(t *testing.T) {
 		t.Fatal(err)
 	}
 	mounts := map[string]spec.Mount{"data": {Path: "/data", Type: "bind"}}
-	rows := []spec.Pull{{"url": map[string]any{"url": "file://" + src, "to": "seed.txt"}}}
+	rows := []spec.Pull{{"url": "file://" + src, "to": "seed.txt"}}
 	mps := map[string]spec.MountPoint{"data": {Pull: rows}}
 
 	got, err := resolveDeployMounts(context.Background(), f.ctx(mounts, mps, false))
@@ -203,12 +203,12 @@ func TestResolveDeployMounts_PullFillsBindNoClobber(t *testing.T) {
 func TestResolveDeployMounts_PullBackgroundAwaited(t *testing.T) {
 	f := newMountResolveFixture(t)
 	marker := filepath.Join(f.dataHome, "volume", "app--data", "bg-done")
-	rows := []spec.Pull{{"command": map[string]any{
+	rows := []spec.Pull{{
 		"command":    "sh -c 'echo bg > " + marker + "'",
 		"guard":      map[string]any{"creates": "/data/bg-done"},
 		"background": true,
 		"timeout":    "10s",
-	}}}
+	}}
 	rc := f.ctx(map[string]spec.Mount{"data": {Path: "/data", Type: "bind"}}, map[string]spec.MountPoint{"data": {Pull: rows}}, false)
 	rc.PullEnv.RunCommand = testShell
 	got, err := resolveDeployMounts(context.Background(), rc)
@@ -228,7 +228,7 @@ func TestResolveDeployMounts_PullBackgroundAwaited(t *testing.T) {
 // host-side is refused LOUDLY, never a silent no-op.
 func TestResolveDeployMounts_PullRefusedOnNamed(t *testing.T) {
 	f := newMountResolveFixture(t)
-	rows := []spec.Pull{{"url": map[string]any{"url": "file:///nowhere", "to": "x"}}}
+	rows := []spec.Pull{{"url": "file:///nowhere", "to": "x"}}
 	for name, mount := range map[string]spec.Mount{
 		"named":     {Path: "/data"},
 		"encrypted": {Path: "/secret", Type: "encrypted"},
@@ -399,7 +399,7 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 	}
 	body, err := json.Marshal(spec.Candy{Mount: map[string]spec.MountPoint{
 		"data": {Path: "/data", Lease: deploykit.VolumeLeaseExclusive,
-			Pull: []spec.Pull{{"url": map[string]any{"url": "file://" + src, "to": "seed.txt"}}}},
+			Pull: []spec.Pull{{"url": "file://" + src, "to": "seed.txt"}}},
 	}})
 	if err != nil {
 		t.Fatal(err)
