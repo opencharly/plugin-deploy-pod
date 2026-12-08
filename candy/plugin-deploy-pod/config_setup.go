@@ -304,6 +304,30 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 
+	// The D-VOL-2 mount surface: the deployment's `mount:` map resolved through the ONE D-VOL-3
+	// mapping, then leased (D-VOL-6) and filled (D-PULL-1) BEFORE the container starts. The rendered
+	// `source:target[:opts]` values ride Security.Mounts, the extra-mount channel both the engine
+	// `start_plan` argv and the quadlet renderer already emit — so one insertion covers direct,
+	// quadlet and systemd-unit. The legacy `volume:` path above is untouched (its retirement is
+	// spec#584). Leases release when runConfig returns; the fills complete here, before any start.
+	//
+	// The unified file is loaded ONCE here and reused for the mounts' box chain and the secrets
+	// ensure below, so a config does not pay for the same project load twice.
+	uf, ufOK, ufErr := loadUnifiedForBox(ctx, ex, c.Box)
+	if ufErr != nil {
+		uf = nil
+		ufOK = false
+	}
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance)
+	if err != nil {
+		return err
+	}
+	defer mounts.release()
+	if err := mounts.waitPulls(ctx); err != nil {
+		return fmt.Errorf("filling a mount's volume: %w", err)
+	}
+	security.Mounts = append(security.Mounts, mounts.args...)
+
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
 	// box→image naming rule (the namespace document's default.image_registry, then the box LEAF)
 	// BEFORE ensure-image/ExtractMetadata run. Qualifying it again here from the IMAGE's OCI label
@@ -406,7 +430,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// appended to envVars here: the container's `Env:` is STATE, and DELIVERY is the unit's
 	// `Secret=<name>,type=env,target=<VAR>` reference, resolved by podman at REALIZE. Scoped to this
 	// deploy's box chain so no foreign candy's required secret is minted (see config_secret_env.go).
-	if uf, ok, ufErr := loadUnifiedForBox(ctx, ex, c.Box); ufErr == nil && ok && uf != nil {
+	if ufErr == nil && ufOK && uf != nil {
 		EnsureBoxChainSecrets(uf, dc, c.Box, c.Instance, deploykit.CredentialAccessViaExecutor(ctx, ex))
 	}
 

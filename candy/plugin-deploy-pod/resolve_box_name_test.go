@@ -220,9 +220,9 @@ func TestResolveDeployRefLocal_QualifiesTheBoxBuildRef(t *testing.T) {
 }
 
 // TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry: the registry is the namespace
-// document's default.image_registry even for a box that carries a `registry:` field, because
-// nothing but the effective image_registry names where a box is published (D-CANDY-10), and the
-// box build publishes under the same one.
+// document's default.image_registry — nothing but the effective image_registry names where a box
+// is published (D-CANDY-10). A box carries no publish home of its own (the box-level `registry:`
+// field is gone), so the document is the only source.
 func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 	const (
 		registry = "ghcr.io/opencharly"
@@ -232,7 +232,7 @@ func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 	t.Cleanup(func() { projectConnect, loadUnifiedForBox = origConnect, origLoadUnified })
 
 	ns := &spec.UnifiedFile{Default: &spec.DocumentDefault{ImageRegistry: registry}}
-	ns.SetBox(leaf, spec.BoxConfig{Registry: "quay.io/elsewhere"})
+	ns.SetBox(leaf, spec.BoxConfig{})
 	project := &spec.UnifiedFile{Namespaces: map[string]*spec.UnifiedFile{"charly": ns}}
 	projectConnect = func(_ context.Context, _ *sdk.Executor, _ string, pre *spec.DeployPluginsConnectReply) error {
 		pre.Dir = "/project"
