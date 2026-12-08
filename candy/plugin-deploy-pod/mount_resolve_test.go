@@ -3,12 +3,15 @@ package deploypod
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/spec/spec"
 )
@@ -313,4 +316,129 @@ func testShell(ctx context.Context, command, _ string) (string, string, int, err
 		err = nil
 	}
 	return out.String(), "", code, err
+}
+
+// TestProjectMountsFromTree proves the pure tree lookup: the merged node's authored mount map is
+// returned for its key, and a missing key or an empty map is nil (never a panic, never a guess).
+func TestProjectMountsFromTree(t *testing.T) {
+	tree := map[string]spec.DeployNode{
+		"app":   {Mount: map[string]spec.Mount{"db": {Path: "/var/lib/db"}}},
+		"empty": {},
+	}
+	if got := projectMountsFromTree(tree, "app"); len(got) != 1 || got["db"].Path != "/var/lib/db" {
+		t.Errorf("projectMountsFromTree(app) = %v, want the one authored mount", got)
+	}
+	if got := projectMountsFromTree(tree, "empty"); got != nil {
+		t.Errorf("projectMountsFromTree(empty) = %v, want nil", got)
+	}
+	if got := projectMountsFromTree(tree, "absent"); got != nil {
+		t.Errorf("projectMountsFromTree(absent) = %v, want nil", got)
+	}
+}
+
+// TestBoxMountPoints_OutermostWins proves the box-chain mount-point collection: the outermost box's
+// candy mount point wins over a base box's, and a mount point only the base declares is still
+// collected. Reading the wrong box, or last-wins instead of first-wins, turns the test red.
+func TestBoxMountPoints_OutermostWins(t *testing.T) {
+	uf := &spec.UnifiedFile{Candy: map[string]json.RawMessage{}}
+	uf.SetBox("outer", spec.BoxConfig{Candy: []string{"outer-candy"}, Base: "base"})
+	uf.SetBox("base", spec.BoxConfig{Candy: []string{"base-candy"}})
+	outerBody, err := json.Marshal(spec.Candy{Mount: map[string]spec.MountPoint{
+		"shared": {Path: "/outer", Lease: deploykit.VolumeLeaseExclusive},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseBody, err := json.Marshal(spec.Candy{Mount: map[string]spec.MountPoint{
+		"shared":    {Path: "/base", Lease: deploykit.VolumeLeaseShared},
+		"only-base": {Path: "/ob"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uf.Candy["outer-candy"] = outerBody
+	uf.Candy["base-candy"] = baseBody
+
+	got := boxMountPoints(uf, "outer")
+	if got["shared"].Lease != deploykit.VolumeLeaseExclusive {
+		t.Errorf("shared lease = %q, want the outermost box's exclusive", got["shared"].Lease)
+	}
+	if got["shared"].Path != "/outer" {
+		t.Errorf("shared path = %q, want the outermost box's /outer", got["shared"].Path)
+	}
+	if got["only-base"].Path != "/ob" {
+		t.Errorf("only-base = %v, want the base box's mount point", got["only-base"])
+	}
+	if len(boxMountPoints(uf, "absent")) != 0 {
+		t.Error("boxMountPoints(absent) should be empty")
+	}
+}
+
+// TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots proves the production glue: it
+// feeds the project mount map (stubbed), the box chain's mount points (a real unified file) and the
+// D-STORE-1 roots into the resolver. Three host-independent facts prove the wiring:
+//   - the rendered source is the D-VOL-3 data dir of the deployment's own identity
+//     (`<dataHome>/volume/outer--data`), so deploymentVolumeIdentity and the real roots are used;
+//   - the box mount point's `exclusive` lease is taken, so a SECOND resolve contends and is refused
+//     with the SDK's named conflict (a default `shared` lease would never contend);
+//   - the box mount point's `pull:` fills the volume, so the mount-point rows reach the resolver.
+//
+// The SELinux label is host state (absent when SELinux is off), so it is not asserted here; the
+// render test covers it on both answers.
+func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T) {
+	f := newMountResolveFixture(t)
+	t.Setenv("CHARLY_DATA_HOME", f.dataHome)
+	t.Setenv("CHARLY_RUNTIME_DIR", f.runtimeDir)
+	t.Setenv("CHARLY_STATE_HOME", f.stateDir)
+
+	uf := &spec.UnifiedFile{Candy: map[string]json.RawMessage{}}
+	uf.SetBox("outer", spec.BoxConfig{Candy: []string{"outer-candy"}})
+	src := filepath.Join(t.TempDir(), "seed.txt")
+	if err := os.WriteFile(src, []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(spec.Candy{Mount: map[string]spec.MountPoint{
+		"data": {Path: "/data", Lease: deploykit.VolumeLeaseExclusive,
+			Pull: []spec.Pull{{"url": map[string]any{"url": "file://" + src, "to": "seed.txt"}}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uf.Candy["outer-candy"] = body
+
+	orig := loadProjectMounts
+	t.Cleanup(func() { loadProjectMounts = orig })
+	mountStub := func(context.Context, *sdk.Executor, string, string) (map[string]spec.Mount, error) {
+		// A top-level `name:` mount: one volume two deployments can contend on a lease for.
+		return map[string]spec.Mount{"data": {Path: "/data", Type: "bind", Name: "data"}}, nil
+	}
+	loadProjectMounts = mountStub
+
+	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "")
+	if err != nil {
+		t.Fatalf("resolveDeployMountsForConfig(): %v", err)
+	}
+	defer got.release()
+	if err := got.waitPulls(context.Background()); err != nil {
+		t.Fatalf("waitPulls: %v", err)
+	}
+
+	wantPrefix := filepath.Join(f.dataHome, "volume", "data") + ":/data"
+	if len(got.args) != 1 || !strings.HasPrefix(got.args[0], wantPrefix) {
+		t.Fatalf("args = %v, want one starting %q (realized name + real D-VOL-3 data root)", got.args, wantPrefix)
+	}
+	if b, err := os.ReadFile(filepath.Join(f.dataHome, "volume", "data", "seed.txt")); err != nil || string(b) != "payload" {
+		t.Fatalf("the box mount point's pull did not fill the volume: content=%q err=%v", b, err)
+	}
+
+	// The exclusive lease from the box mount point is held: a second deployment mounting the same
+	// named volume contending on it is refused with the SDK's named conflict.
+	_, err = resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "other")
+	if err == nil {
+		t.Fatal("a second deployment's resolve of the exclusive volume succeeded, want a refusal")
+	}
+	var conflict *deploykit.VolumeLeaseConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("second resolve error = %v, want *deploykit.VolumeLeaseConflictError", err)
+	}
 }

@@ -1,7 +1,7 @@
 package deploypod
 
 // mount_resolve.go — the pod substrate's consumer of the D-VOL mount surface. A deployment's
-// `mount:` map (D-VOL-2, spec#585) names, per key, a volume: a top-level `volume` node by `name`,
+// `mount:` map (D-VOL-2) names, per key, a volume: a top-level `volume` node by `name`,
 // or an implicit inner node configured by `type`/`host`. This file resolves it the way DESIGN says
 // and hands the result to the SAME emission seam the legacy `volume:` list uses:
 //
@@ -19,8 +19,8 @@ package deploypod
 // The rendered values (`source:target[:opts]`) are the body of a podman `-v` / quadlet `Volume=`,
 // so they ride the ONE existing extra-mount channel (`spec.SecurityConfig.Mounts`), which both the
 // engine `start_plan` argv (engine_ops.go) and `GenerateQuadlet` already render. One insertion thus
-// covers direct, quadlet and systemd-unit. The legacy `volume:` list is untouched; its retirement is
-// spec#584's cutover, not this leg.
+// covers direct, quadlet and systemd-unit. The legacy `volume:` list resolves through its own path
+// beside a `mount:` map.
 
 import (
 	"context"
@@ -143,11 +143,11 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		if backing == "" {
 			backing = deploykit.VolumeBackingNamed
 		}
-		// An encrypted-backed mount needs the gocryptfs cipher mounted at its plaintext dir,
-		// which today the plugin establishes only for the legacy `volume:` path. Refuse rather
-		// than mount an unmounted plaintext directory (that leg is filed debt).
+		// An encrypted-backed mount needs the gocryptfs cipher mounted at its plaintext dir, which
+		// the plugin establishes only for the legacy `volume:` path. Refuse rather than mount an
+		// unmounted plaintext directory.
 		if backing == deploykit.VolumeBackingEncrypted {
-			return nil, fmt.Errorf("mount %q: an encrypted-backed mount is not yet wired into the gocryptfs cipher mount (which today drives only the legacy volume: path), so it would mount an unmounted plaintext dir; refusing (filed debt)", key)
+			return nil, fmt.Errorf("mount %q: an encrypted-backed mount is not wired into the gocryptfs cipher mount (which drives only the legacy volume: path), so it would mount an unmounted plaintext dir; refusing", key)
 		}
 		target := string(mount.Path)
 		if target == "" {
@@ -245,13 +245,12 @@ func expandHostPath(p string) (string, error) {
 }
 
 // runMountPull fills a mount's volume from its `pull:` rows (D-PULL-1). The fill writes host-side,
-// so it can run only for a bind backing, whose content is the host directory itself. A named
-// engine volume's host root is not exposed by the SDK, and an encrypted volume's plaintext mount is
-// established after config, so a `pull:` on either is refused loudly — never a silent no-op. That
-// is the D-VOL-7 `from:`/fill leg (opencharly/sdk#770), filed as debt.
+// so it runs for a bind backing, whose content is the host directory itself. A named engine volume
+// has no host root exposed by the SDK, and an encrypted volume's plaintext mount is established
+// after config, so a `pull:` on either is refused — never a silent no-op.
 func runMountPull(ctx context.Context, rc mountResolveContext, key, realName, backing, source, target string, rows []spec.Pull) (*deploykit.VolumePullRun, error) {
 	if backing != deploykit.VolumeBackingBind {
-		return nil, fmt.Errorf("mount %q: a pull: on a %q-backed volume cannot be filled host-side yet (%s); a bind-backed mount fills today", key, backing, pullGap(backing))
+		return nil, fmt.Errorf("mount %q: a pull: on a %q-backed volume cannot be filled host-side (%s); a bind-backed mount fills", key, backing, pullGap(backing))
 	}
 	env := rc.PullEnv
 	env.VolumeRoot = source
@@ -270,7 +269,7 @@ func runMountPull(ctx context.Context, rc mountResolveContext, key, realName, ba
 // generic refusal.
 func pullGap(backing string) string {
 	if backing == deploykit.VolumeBackingEncrypted {
-		return "the encrypted plaintext mount is established after config, so the fill has no root yet"
+		return "the encrypted plaintext mount is established after config, so the fill has no root"
 	}
 	return "a named engine volume's host root is not exposed by the SDK"
 }
@@ -337,11 +336,18 @@ var loadProjectMounts = func(ctx context.Context, ex *sdk.Executor, box, instanc
 	if err != nil {
 		return nil, err
 	}
-	node, ok := tree[spec.DeployKey(box, instance)]
+	return projectMountsFromTree(tree, spec.DeployKey(box, instance)), nil
+}
+
+// projectMountsFromTree is the pure part of loadProjectMounts: the merged tree's entry for one
+// deploy key carries the deployment's authored `mount:` map (the reflection merge copies the
+// non-zero Mount field from the project node). A missing key or an empty map is nil.
+func projectMountsFromTree(tree map[string]spec.DeployNode, key string) map[string]spec.Mount {
+	node, ok := tree[key]
 	if !ok || len(node.Mount) == 0 {
-		return nil, nil
+		return nil
 	}
-	return node.Mount, nil
+	return node.Mount
 }
 
 // boxMountPoints collects the box chain's declared mount points (D-VOL-1) into one map, the
