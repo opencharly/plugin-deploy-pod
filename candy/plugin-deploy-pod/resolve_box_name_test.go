@@ -220,8 +220,7 @@ func TestResolveDeployRefLocal_QualifiesTheBoxBuildRef(t *testing.T) {
 }
 
 // TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry: the registry is the namespace
-// document's default.image_registry even for a box that carries a `registry:` field, because
-// nothing but the effective image_registry names where a box is published (D-CANDY-10), and the
+// document's default.image_registry; a box has no publish home of its own (D-CANDY-10), and the
 // box build publishes under the same one.
 func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 	const (
@@ -232,7 +231,7 @@ func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 	t.Cleanup(func() { projectConnect, loadUnifiedForBox = origConnect, origLoadUnified })
 
 	ns := &spec.UnifiedFile{Default: &spec.DocumentDefault{ImageRegistry: registry}}
-	ns.SetBox(leaf, spec.BoxConfig{Registry: "quay.io/elsewhere"})
+	ns.SetBox(leaf, spec.BoxConfig{})
 	project := &spec.UnifiedFile{Namespaces: map[string]*spec.UnifiedFile{"charly": ns}}
 	projectConnect = func(_ context.Context, _ *sdk.Executor, _ string, pre *spec.DeployPluginsConnectReply) error {
 		pre.Dir = "/project"
@@ -242,6 +241,6 @@ func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 		return project, true, nil
 	}
 	if got := projectBoxRegistry(context.Background(), nil, "charly.check-sidecar-pod", "charly."+leaf); got != registry {
-		t.Fatalf("projectBoxRegistry = %q, want the namespace document's default.image_registry %q (a box's own registry is no publish home, D-CANDY-10)", got, registry)
+		t.Fatalf("projectBoxRegistry = %q, want the namespace document's default.image_registry %q (a box has no publish home of its own, D-CANDY-10)", got, registry)
 	}
 }

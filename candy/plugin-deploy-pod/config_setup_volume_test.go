@@ -394,7 +394,7 @@ func TestConfigFlow_PortResolutionThenResolveDeployVolumes_ProjectVolumeStillApp
 	// (nil) dc — the exact state a deploy's FIRST-EVER `charly config` starts from. Driving the
 	// real resolveDeployPublications rather than an inline replica keeps this integration test
 	// honest now that the write is a locked read-modify-write against the overlay. ---
-	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Transport: "tcp"}}}, nil); err != nil {
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Transport: "tcp"}}}, map[string]spec.Publication{"web": {}}); err != nil {
 		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	// Confirm stage 1 alone already reproduces the hazard's precondition: the overlay key now
