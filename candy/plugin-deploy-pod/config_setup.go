@@ -135,6 +135,44 @@ func resolveDeployRef(ctx context.Context, ex *sdk.Executor, c *spec.PodConfigSe
 	return resolveDeployRefLocal(ctx, ex, c.Box, c.Instance, c.Tag, c.ExplicitRef)
 }
 
+// projectDeployTreeFor is the merged (project + per-host) deploy tree read over the reverse
+// channel. It is a package var so a unit test can drive mergeResolvedDeployOntoMetadata without a
+// reverse-channel executor.
+var projectDeployTreeFor = func(ctx context.Context, ex *sdk.Executor, dir string) (map[string]deploykit.DeployNode, error) {
+	return loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, dir)
+}
+
+// projectDirForRead is projectDirFor behind a seam, so the same control can stub the project
+// lookup.
+var projectDirForRead = projectDirFor
+
+// mergeResolvedDeployOntoMetadata unions the project's RESOLVED deploy node into the grant input.
+// The saved per-host entry the config run loaded carries the deploy state, but the authored member
+// tree and the need the loader derives from it exist only on the project's resolved node (the
+// saved entry is written without them), so a tree-derived host need would otherwise never reach
+// the grant. The derived value is merged into this run's metadata only — it is never written back
+// to the overlay (a derived value is not state).
+func mergeResolvedDeployOntoMetadata(ctx context.Context, ex *sdk.Executor, meta *spec.BoxMetadata, box, instance string) error {
+	dir, err := projectDirForRead(ctx, ex, box)
+	if err != nil {
+		return fmt.Errorf("resolve the project dir for %q: %w", box, err)
+	}
+	if dir == "" {
+		return nil
+	}
+	tree, err := projectDeployTreeFor(ctx, ex, dir)
+	if err != nil {
+		return fmt.Errorf("resolve the merged deploy tree: %w", err)
+	}
+	key := spec.DeployKey(box, instance)
+	node, ok := tree[key]
+	if !ok {
+		return nil
+	}
+	deploykit.MergeDeployOntoMetadata(meta, &deploykit.DeployConfig{Deploy: map[string]deploykit.DeployNode{key: node}}, box, instance)
+	return nil
+}
+
 // loadDeploy reads the per-host charly.yml overlay PLUGIN-SIDE via the cycle-free
 // loaderkit.LoadHostDeployConfigViaExecutor read (#55 coneC-dsh — the pod-config-load-deploy host
 // seam is DELETED). caller is the warning-context tag (matching the former host leg's
@@ -283,6 +321,14 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	}
 
 	deploykit.MergeDeployOntoMetadata(&meta, dc, c.Box, c.Instance)
+
+	// The D-NEST-7 derived need lives on the project's RESOLVED node — the loader derives it once
+	// from tree position (D-NEST-1) — never on the saved per-host entry dc carries. Union that
+	// node into the grant input so a tree-derived need reaches the grant; the derived value stays
+	// read-time and is never persisted into the overlay.
+	if err := mergeResolvedDeployOntoMetadata(ctx, ex, &meta, c.Box, c.Instance); err != nil {
+		return err
+	}
 
 	// The grant comes from the stack's DECLARED need (D-HW-1, D-CAP-6), never from detection:
 	// detection only answers whether the host CAN grant a declared need (D-HW-3), and a

@@ -1002,6 +1002,19 @@ pod-need-grant-none:
         image: overlay-base
         disposable: true
 
+pod-need-grant-nested:
+    pod:
+        description: |-
+            A deployment that DECLARES no need of its own; the only host devices it is granted are
+            derived from the node nested inside it (D-NEST-7): the inner pod's declared host row
+            (device fuse+tun) is unioned into this parent's need by tree position.
+        image: overlay-base
+        disposable: true
+        child:
+            pod:
+                image: overlay-base
+                disposable: true
+
 pod-need-grant-kvm:
     pod:
         image: need-grant-kvm-image
@@ -1076,6 +1089,33 @@ check-pod-need-grant:
                     if grep -qE 'nvidia.com/gpu|amd.com/gpu|keep-groups' "$ccm/charly.yml"; then echo "the saved deploy state carries a GPU grant or keep-groups"; cat "$ccm/charly.yml"; exit 1; fi
                     cat "$unit"
                     echo NEED-GRANT-NONE-OK
+            - check: "a deployment that declares NOTHING derives the inner pod's host row (device
+                  fuse+tun) from tree position (D-NEST-7) and is granted exactly those devices"
+              id: need-grant-nested
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: NEED-GRANT-NESTED-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ccm="$PWD/.check/need-grant-ccm-nested"; xdg="$PWD/.check/need-grant-xdg-nested"
+                    rm -rf "$ccm" "$xdg"; mkdir -p "$ccm" "$xdg"
+                    CHARLY_CONFIG_HOME="$ccm" XDG_CONFIG_HOME="$xdg" ${CHARLY_BIN} config pod-need-grant-nested > .check/need-grant-nested.log 2>&1; rc=$?
+                    grep -Ev '^plugin ' .check/need-grant-nested.log | tail -8
+                    echo "charly config rc=$rc"
+                    [ "$rc" = "0" ] || exit 1
+                    unit="$xdg/containers/systemd/charly-pod-need-grant-nested.container"
+                    test -f "$unit" || { echo "the config path wrote no unit at $unit"; ls -la "$xdg/containers/systemd" 2>&1 || true; exit 1; }
+                    count=$(awk '/^AddDevice=/{n++} END{print n+0}' "$unit")
+                    [ "$count" = "2" ] || { echo "want exactly two AddDevice from the nested child's row, got $count"; cat "$unit"; exit 1; }
+                    grep -q '^AddDevice=/dev/fuse$' "$unit" || { echo "the nested child's fuse row was not derived into the parent"; cat "$unit"; exit 1; }
+                    grep -q '^AddDevice=/dev/net/tun$' "$unit" || { echo "the nested child's tun row was not derived into the parent"; cat "$unit"; exit 1; }
+                    if grep -q '^GroupAdd=' "$unit"; then echo "the derived row got keep-groups, which it does not need"; cat "$unit"; exit 1; fi
+                    cat "$unit"
+                    echo NEED-GRANT-NESTED-OK
             - check: "a declared `device: {kvm}` need grants exactly /dev/kvm and nothing else"
               id: need-grant-kvm
               context: [runtime]
