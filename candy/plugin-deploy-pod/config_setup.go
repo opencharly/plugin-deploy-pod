@@ -308,7 +308,8 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// mapping, then leased (D-VOL-6) and filled (D-PULL-1) BEFORE the container starts. The rendered
 	// `source:target[:opts]` values ride Security.Mounts, the extra-mount channel both the engine
 	// `start_plan` argv and the quadlet renderer already emit — so one insertion covers direct,
-	// quadlet and systemd-unit. The legacy `volume:` path above is untouched. Leases release when
+	// quadlet and systemd-unit. The volume sources beside it are the CLI flags, the
+	// CHARLY_VOLUMES_<BOX> env var and the per-host overlay. Leases release when
 	// runConfig returns; the fills complete here, before any start.
 	//
 	// The unified file is loaded ONCE here and reused for the mounts' box chain and the secrets

@@ -3,7 +3,7 @@ package deploypod
 // mount_resolve.go — the pod substrate's consumer of the D-VOL mount surface. A deployment's
 // `mount:` map (D-VOL-2) names, per key, a volume: a top-level `volume` node by `name`,
 // or an implicit inner node configured by `type`/`host`. This file resolves it the way DESIGN says
-// and hands the result to the SAME emission seam the legacy `volume:` list uses:
+// and hands the result to the SAME emission seam the volume flags use:
 //
 //   - the realized name is the node's D-NEST-4 foreign name and ONE mapping turns it into
 //     storage for every backing — engine volume, data dir, encrypted plaintext (D-VOL-3,
@@ -19,8 +19,9 @@ package deploypod
 // The rendered values (`source:target[:opts]`) are the body of a podman `-v` / quadlet `Volume=`,
 // so they ride the ONE existing extra-mount channel (`spec.SecurityConfig.Mounts`), which both the
 // engine `start_plan` argv (engine_ops.go) and `GenerateQuadlet` already render. One insertion thus
-// covers direct, quadlet and systemd-unit. The legacy `volume:` list resolves through its own path
-// beside a `mount:` map.
+// covers direct, quadlet and systemd-unit. The deployment's volumes are this `mount:` map; the
+// config writer's other volume sources are the CLI flags, the CHARLY_VOLUMES_<BOX> env var and the
+// per-host overlay it persisted — the project-authored `volume:` map is refused at load.
 
 import (
 	"context"
@@ -144,10 +145,10 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 			backing = deploykit.VolumeBackingNamed
 		}
 		// An encrypted-backed mount needs the gocryptfs cipher mounted at its plaintext dir, which
-		// the plugin establishes only for the legacy `volume:` path. Refuse rather than mount an
+		// the plugin establishes only for the flag/overlay volume path. Refuse rather than mount an
 		// unmounted plaintext directory.
 		if backing == deploykit.VolumeBackingEncrypted {
-			return nil, fmt.Errorf("mount %q: an encrypted-backed mount is not wired into the gocryptfs cipher mount (which drives only the legacy volume: path), so it would mount an unmounted plaintext dir; refusing", key)
+			return nil, fmt.Errorf("mount %q: an encrypted-backed mount is not wired into the gocryptfs cipher mount (which drives only the flag/overlay volume path), so it would mount an unmounted plaintext dir; refusing", key)
 		}
 		target := string(mount.Path)
 		if target == "" {
@@ -328,11 +329,11 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 // uses for the project-declared `volume:` override. Returns nil when the project declares no mount
 // map for this deploy (or there is no project). It is a package var so a unit test can stub it.
 var loadProjectMounts = func(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Mount, error) {
-	var pre spec.DeployPluginsConnectReply
-	if err := hostBuild(ctx, ex, deployPluginsConnectKind, spec.DeployPluginsConnectRequest{Path: box}, &pre); err != nil || pre.Dir == "" {
+	dir, err := projectDirFor(ctx, ex, box)
+	if err != nil || dir == "" {
 		return nil, nil
 	}
-	tree, err := loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, pre.Dir)
+	tree, err := loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, dir)
 	if err != nil {
 		return nil, err
 	}
