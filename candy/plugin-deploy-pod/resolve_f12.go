@@ -48,7 +48,7 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 	if err != nil {
 		return nil, err
 	}
-	detected, sel, imageRef, meta, dc := img.detected, img.sel, img.imageRef, img.meta, img.dc
+	grant, sel, imageRef, meta, dc := img.grant, img.sel, img.imageRef, img.meta, img.dc
 	volumes, bindMounts := img.volumes, img.bindMounts
 
 	uid, gid, home := meta.UID, meta.GID, meta.Home
@@ -86,12 +86,8 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 		return nil, err
 	}
 	if !security.Privileged {
-		security.Devices = deploykit.AppendUnique(security.Devices, detected.Devices...)
-		if detected.AMDGPU {
-			security.GroupAdd = appendGroupsForAMDGPU(security.GroupAdd)
-		}
+		security.Devices = deploykit.AppendUnique(security.Devices, grant.Devices...)
 	}
-	envVars = appendAutoDetectedEnv(envVars, detected)
 	for _, v := range agentFwd.Volumes {
 		security.Mounts = deploykit.AppendUnique(security.Mounts, v)
 	}
@@ -101,7 +97,7 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 		return nil, err
 	}
 	workDir := deploykit.ResolveWorkingDir(volumes, bindMounts, home, box, instance)
-	argv := buildShellArgs(sel.Target, imageRef, uid, gid, ports, volumes, bindMounts, detected.GPU, command, rt.BindAddress, envVars, security, workDir, opts.Interactive, resolvedNetwork)
+	argv := buildShellArgs(sel.Target, imageRef, uid, gid, ports, volumes, bindMounts, grant.NVIDIA, command, rt.BindAddress, envVars, security, workDir, opts.Interactive, resolvedNetwork)
 	return &spec.PodLiveStdioPlan{Script: hostAttachScript(argv, opts.WrapPTY)}, nil
 }
 

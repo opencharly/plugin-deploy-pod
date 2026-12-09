@@ -135,6 +135,44 @@ func resolveDeployRef(ctx context.Context, ex *sdk.Executor, c *spec.PodConfigSe
 	return resolveDeployRefLocal(ctx, ex, c.Box, c.Instance, c.Tag, c.ExplicitRef)
 }
 
+// projectDeployTreeFor is the merged (project + per-host) deploy tree read over the reverse
+// channel. It is a package var so a unit test can drive mergeResolvedDeployOntoMetadata without a
+// reverse-channel executor.
+var projectDeployTreeFor = func(ctx context.Context, ex *sdk.Executor, dir string) (map[string]deploykit.DeployNode, error) {
+	return loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, dir)
+}
+
+// projectDirForRead is projectDirFor behind a seam, so the same control can stub the project
+// lookup.
+var projectDirForRead = projectDirFor
+
+// mergeResolvedDeployOntoMetadata unions the project's RESOLVED deploy node into the grant input.
+// The saved per-host entry the config run loaded carries the deploy state, but the authored member
+// tree and the need the loader derives from it exist only on the project's resolved node (the
+// saved entry is written without them), so a tree-derived host need would otherwise never reach
+// the grant. The derived value is merged into this run's metadata only — it is never written back
+// to the overlay (a derived value is not state).
+func mergeResolvedDeployOntoMetadata(ctx context.Context, ex *sdk.Executor, meta *spec.BoxMetadata, box, instance string) error {
+	dir, err := projectDirForRead(ctx, ex, box)
+	if err != nil {
+		return fmt.Errorf("resolve the project dir for %q: %w", box, err)
+	}
+	if dir == "" {
+		return nil
+	}
+	tree, err := projectDeployTreeFor(ctx, ex, dir)
+	if err != nil {
+		return fmt.Errorf("resolve the merged deploy tree: %w", err)
+	}
+	key := spec.DeployKey(box, instance)
+	node, ok := tree[key]
+	if !ok {
+		return nil
+	}
+	deploykit.MergeDeployOntoMetadata(meta, &deploykit.DeployConfig{Deploy: map[string]deploykit.DeployNode{key: node}}, box, instance)
+	return nil
+}
+
 // loadDeploy reads the per-host charly.yml overlay PLUGIN-SIDE via the cycle-free
 // loaderkit.LoadHostDeployConfigViaExecutor read (#55 coneC-dsh — the pod-config-load-deploy host
 // seam is DELETED). caller is the warning-context tag (matching the former host leg's
@@ -226,7 +264,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// "pod-config-detect-devices" seam, peer InvokeProvider verb:gpu). The former seam's call
 	// passed NO engine (only NoAutoDetect), so the ensure-cdi leg never fired at config time —
 	// preserved exactly.
-	detected := detectDevices(ctx, ex, c.NoAutoDetect, "")
+	detected, detectionAnswered := detectDevices(ctx, ex, c.NoAutoDetect, "")
 
 	deployBoxName, imageRef, err := resolveDeployRef(ctx, ex, c)
 	if err != nil {
@@ -284,13 +322,30 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	deploykit.MergeDeployOntoMetadata(&meta, dc, c.Box, c.Instance)
 
+	// The D-NEST-7 derived need lives on the project's RESOLVED node — the loader derives it once
+	// from tree position (D-NEST-1) — never on the saved per-host entry dc carries. Union that
+	// node into the grant input so a tree-derived need reaches the grant; the derived value stays
+	// read-time and is never persisted into the overlay.
+	if err := mergeResolvedDeployOntoMetadata(ctx, ex, &meta, c.Box, c.Instance); err != nil {
+		return err
+	}
+
+	// The grant comes from the stack's DECLARED need (D-HW-1, D-CAP-6), never from detection:
+	// detection only answers whether the host CAN grant a declared need (D-HW-3), and a
+	// deployment with no need is granted nothing (device_grant.go).
+	grant, err := hostDeviceGrant(&meta.Need, detected, detectionAnswered)
+	if err != nil {
+		return err
+	}
+
 	uid, gid := meta.UID, meta.GID
 	ports := kit.PublishMappings(meta.Endpoint, realized)
 	security := meta.Security
 	network := meta.Network
 	// The D-HW-6 preflight runs once the unit's privilege is known and before the unit is
-	// written: a keep-id GPU unit on podman 6.2.0 cannot start (cdi_preflight.go).
-	if err := runCDIKeepIDPreflight(ctx, ex, string(sel.Engine), detected.GPU, security.Privileged); err != nil {
+	// written: a keep-id GPU unit on podman 6.2.0 cannot start (cdi_preflight.go). It is keyed on
+	// the GRANTED NVIDIA device, so a GPU host running a needless deployment is not refused.
+	if err := runCDIKeepIDPreflight(ctx, ex, string(sel.Engine), grant.NVIDIA, security.Privileged); err != nil {
 		return err
 	}
 
@@ -415,13 +470,12 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	quadletEnvFile := prepareQuadletEnv(c, dc, bindMounts)
 
+	// Only the devices the declared need grants. No keep-groups and no DRINODE/HSA auto-env:
+	// the vendor CDI device alone is sufficient on podman (R1A) and a needless deployment gets
+	// none of it (D-HW-1).
 	if !security.Privileged {
-		security.Devices = deploykit.AppendUnique(security.Devices, detected.Devices...)
-		if detected.AMDGPU {
-			security.GroupAdd = appendGroupsForAMDGPU(security.GroupAdd)
-		}
+		security.Devices = deploykit.AppendUnique(security.Devices, grant.Devices...)
 	}
-	envVars = appendAutoDetectedEnv(envVars, detected)
 
 	resolvedNetwork, netErr := kit.ResolveNetwork(network, string(sel.Engine))
 	if netErr != nil {
@@ -501,7 +555,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	qcfg := deploykit.QuadletConfig{
 		BoxName: c.Box, ImageRef: imageRef, Home: meta.Home, Ports: ports, Volumes: volumes,
-		BindMounts: bindMounts, GPU: detected.GPU, BindAddress: rt.BindAddress, Tunnel: tunnelCfg,
+		BindMounts: bindMounts, GPU: grant.NVIDIA, BindAddress: rt.BindAddress, Tunnel: tunnelCfg,
 		UID: uid, GID: gid, Env: envVars, EnvFile: quadletEnvFile, Instance: c.Instance,
 		Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 		Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
@@ -511,7 +565,6 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if quadletEnvFile != "" {
 		qcfg.Env = append([]string{}, globalEnv...)
 		qcfg.Env = append(qcfg.Env, c.Env...)
-		qcfg.Env = appendAutoDetectedEnv(qcfg.Env, detected)
 	}
 
 	saveInput := spec.SaveDeployStateInput{
