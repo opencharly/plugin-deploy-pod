@@ -377,11 +377,15 @@ func projectMountsFromTree(tree map[string]spec.DeployNode, key string) map[stri
 func runPullCommand(ctx context.Context, command, runAs string) (string, string, int, error) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	if runAs != "" {
-		if u, err := user.Lookup(runAs); err == nil {
-			uid, _ := strconv.Atoi(u.Uid)
-			gid, _ := strconv.Atoi(u.Gid)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		u, err := user.Lookup(runAs)
+		if err != nil {
+			// The row named a user the host does not have: say so rather than silently running the
+			// fill as the invoking user.
+			return "", "", -1, fmt.Errorf("pull command: the row's run_as user %q is unknown on this host: %w", runAs, err)
 		}
+		uid, _ := strconv.Atoi(u.Uid)
+		gid, _ := strconv.Atoi(u.Gid)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 	}
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out

@@ -783,9 +783,10 @@ check-nested-overlay-host-build:
 # starts. The bed proves the fill END TO END on the plugin built from this worktree: absence
 # before, the fill at config, presence after — a content only the fill could have produced.
 #
-# The pull arm is a `url:` over `file://` (the fixture's source is a file the bed writes), because
-# the plugin's config path wires no command runner, so a `command:` arm is not reachable from a
-# production config (the fixture would fail on its first row).
+# The pull arm is a `url:` over `file://` (the fixture's source is a file the bed writes): all
+# three `pull:` arms execute from a production config — `url` via the SDK's fetcher, `command` via
+# the host runner the plugin wires, `source` via the SDK's local resolver — and this bed measures
+# the url arm's fill end to end.
 #
 # The bind root is a bed-owned scratch path, cleared and recreated by the absence step, so a
 # re-run starts from the same state and the assertion measures the fill, not a leftover.
