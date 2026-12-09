@@ -1020,6 +1020,8 @@ pod-need-grant-nested:
         disposable: true
         child:
             pod:
+                description: |-
+                    The inner pod whose declared host row (device fuse+tun) the D-NEST-7 derivation adds to its parent's need.
                 image: overlay-base
                 disposable: true
 

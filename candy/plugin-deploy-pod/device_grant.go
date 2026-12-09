@@ -102,10 +102,10 @@ func gpuNeedGrant(need *spec.Need, detected spec.DetectedDevices, detectionAnswe
 			grant.Devices = append(grant.Devices, cdiDeviceByVendor["amd"])
 		case "intel":
 			if detectionAnswered {
-				// DetectedDevices carries facts for NVIDIA and AMD only; it cannot answer for an
-				// Intel GPU, and injecting a CDI device nothing verified is exactly the
-				// detection-decides-the-grant shape D-HW-1 forbids. opencharly/plugin-deploy-pod#133
-				// files the probe gap; until it lands an intel gpu need is refused honestly.
+				// DetectedDevices carries facts for NVIDIA and AMD only; it cannot answer for
+				// an Intel GPU, and injecting a CDI device nothing verified is the
+				// detection-decides-the-grant shape D-HW-1 forbids. An intel gpu need is
+				// refused (D-HW-3) rather than granted by assumption.
 				return deviceGrant{}, fmt.Errorf("the deployment needs an intel gpu, but host GPU detection cannot answer for intel (D-HW-3); the check needs a detection fact this build lacks")
 			}
 			grant.Devices = append(grant.Devices, cdiDeviceByVendor["intel"])
