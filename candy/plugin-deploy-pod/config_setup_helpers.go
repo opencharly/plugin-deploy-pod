@@ -422,7 +422,7 @@ func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deplo
 // overlay's persisted Volume entry. The deployment's own volumes are its `mount:` map
 // (mount_resolve.go), and the project-authored `volume:` map is refused at load, so it is not a
 // source here.
-func resolveDeployVolumes(ctx context.Context, ex *sdk.Executor, c *spec.PodConfigSetupRequest, dc **deploykit.DeployConfig) ([]spec.DeployVolume, error) {
+func resolveDeployVolumes(c *spec.PodConfigSetupRequest, dc **deploykit.DeployConfig) ([]spec.DeployVolume, error) {
 	deployVolumes := parseVolumeFlags(c)
 	if len(deployVolumes) == 0 {
 		deployVolumes = parseVolumeEnv(c.Box)

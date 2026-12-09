@@ -6,7 +6,6 @@ package deploypod
 // schema refuses it at load, and the deployment's volumes are its `mount:` map (mount_resolve.go).
 
 import (
-	"context"
 	"testing"
 
 	"github.com/opencharly/sdk/deploykit"
@@ -15,7 +14,7 @@ import (
 
 func resolveVolumesForTest(t *testing.T, c *spec.PodConfigSetupRequest, dc *deploykit.DeployConfig) []spec.DeployVolume {
 	t.Helper()
-	got, err := resolveDeployVolumes(context.Background(), nil, c, &dc)
+	got, err := resolveDeployVolumes(c, &dc)
 	if err != nil {
 		t.Fatalf("resolveDeployVolumes: %v", err)
 	}

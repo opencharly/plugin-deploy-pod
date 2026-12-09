@@ -367,11 +367,6 @@ func projectMountsFromTree(tree map[string]spec.DeployNode, key string) map[stri
 	return node.Mount
 }
 
-// boxMountPoints collects the box chain's declared mount points (D-VOL-1) into one map, the
-// OUTERMOST box winning (first occurrence), exactly as the deploykit box-volume collection does.
-// A candy body that does not decode is skipped — it is another candy's malformed manifest, not
-// this deploy's, and failing the whole config over it would be worse than the missing mount point
-// (which the resolver reports if a mount actually needs it).
 // runPullCommand runs a `pull:` row's command arm on the host: the row's shell, the row's named
 // user when it carries one (the invoking user otherwise). The context carries the row's timeout.
 func runPullCommand(ctx context.Context, command, runAs string) (string, string, int, error) {
@@ -400,6 +395,11 @@ func runPullCommand(ctx context.Context, command, runAs string) (string, string,
 	return out.String(), errb.String(), 0, nil
 }
 
+// boxMountPoints collects the box chain's declared mount points (D-VOL-1) into one map, the
+// OUTERMOST box winning (first occurrence), exactly as the deploykit box-volume collection does.
+// A candy body that does not decode is skipped — it is another candy's malformed manifest, not
+// this deploy's, and failing the whole config over it would be worse than the missing mount point
+// (which the resolver reports if a mount actually needs it).
 func boxMountPoints(uf *spec.UnifiedFile, base string) map[string]spec.MountPoint {
 	out := map[string]spec.MountPoint{}
 	for _, name := range boxCandyChain(uf, base) {

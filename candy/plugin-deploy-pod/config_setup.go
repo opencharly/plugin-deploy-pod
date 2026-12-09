@@ -294,7 +294,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 
-	deployVolumes, err := resolveDeployVolumes(ctx, ex, c, &dc)
+	deployVolumes, err := resolveDeployVolumes(c, &dc)
 	if err != nil {
 		return err
 	}
