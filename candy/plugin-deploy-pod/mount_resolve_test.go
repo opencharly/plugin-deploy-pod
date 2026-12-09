@@ -414,7 +414,7 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 	}
 	loadProjectMounts = mountStub
 
-	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "")
+	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "")
 	if err != nil {
 		t.Fatalf("resolveDeployMountsForConfig(): %v", err)
 	}
@@ -433,12 +433,41 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 
 	// The exclusive lease from the box mount point is held: a second deployment mounting the same
 	// named volume contending on it is refused with the SDK's named conflict.
-	_, err = resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "other")
+	_, err = resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "other", "")
 	if err == nil {
 		t.Fatal("a second deployment's resolve of the exclusive volume succeeded, want a refusal")
 	}
 	var conflict *deploykit.VolumeLeaseConflictError
 	if !errors.As(err, &conflict) {
 		t.Fatalf("second resolve error = %v, want *deploykit.VolumeLeaseConflictError", err)
+	}
+}
+
+// TestResolveDeployMounts_ExpandsGuestHomePath pins DESIGN D-SCH-7 on the deploy surface: a
+// mount whose guest path comes from a candy mount point authored `~/…` is relative to the home
+// of the box's user, and must be rendered at that home — never passed to the engine as a
+// relative path. The box user's home is the image's ai.opencharly.home (meta.Home).
+func TestResolveDeployMounts_ExpandsGuestHomePath(t *testing.T) {
+	f := newMountResolveFixture(t)
+	mps := map[string]spec.MountPoint{"models": {Path: "~/.ollama"}}
+	rc := f.ctx(map[string]spec.Mount{
+		"models": {Type: "bind", Host: "~/.cache/charly/models"},
+	}, mps, false)
+	rc.Home = "/home/user"
+	got, err := resolveDeployMounts(context.Background(), rc)
+	if err != nil {
+		t.Fatalf("resolveDeployMounts(): %v", err)
+	}
+	defer got.release()
+	if len(got.args) != 1 {
+		t.Fatalf("args = %v, want one mount", got.args)
+	}
+	if !strings.HasSuffix(got.args[0], ":/home/user/.ollama") {
+		t.Fatalf("rendered mount = %q, want the guest `~/` resolved to /home/user/.ollama (D-SCH-7)", got.args[0])
+	}
+	// No known home: a `~/` guest path is refused, never rendered relative.
+	rc.Home = ""
+	if _, err := resolveDeployMounts(context.Background(), rc); err == nil {
+		t.Fatal("a `~/` guest path with no known home resolved; want a refusal")
 	}
 }
