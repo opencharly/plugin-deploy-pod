@@ -28,6 +28,7 @@ package deploypod
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/spec/spec"
@@ -137,10 +138,40 @@ func deployBoxBase(uf *spec.UnifiedFile, dc *spec.DeployConfig, box, instance st
 	if !found || node.Image == "" {
 		return box
 	}
-	if _, imageIsBox := spec.BoxConfigFrom(uf.Box, node.Image); imageIsBox {
-		return node.Image
+	if name, ok := boxNameFromImageRef(uf, node.Image); ok {
+		return name
 	}
 	return box
+}
+
+// boxNameFromImageRef maps a persisted image ref back to the BOX it was configured from. The
+// per-host entry persists the RESOLVED ref — `<registry>/<name>:<calver>` (deploykit's registry
+// prefix is `localhost/` for an unpublished box) — never the box name, so a verbatim comparison
+// misses the box and a mount's box chain comes back empty. The candidate names are, in order: the
+// ref verbatim, the ref without its CalVer tag, and the last path segment of that (the box name,
+// which may itself be dotted-namespaced).
+func boxNameFromImageRef(uf *spec.UnifiedFile, image string) (string, bool) {
+	if _, ok := spec.BoxConfigFrom(uf.Box, image); ok {
+		return image, true
+	}
+	ref := image
+	if i := strings.LastIndexByte(ref, ':'); i > strings.LastIndexByte(ref, '/') {
+		tag := ref[i+1:]
+		if len(tag) >= 5 && tag[0] >= '0' && tag[0] <= '9' && strings.Contains(tag, ".") {
+			ref = ref[:i]
+		}
+	}
+	if _, ok := spec.BoxConfigFrom(uf.Box, ref); ok {
+		return ref, true
+	}
+	if j := strings.LastIndexByte(ref, '/'); j >= 0 {
+		if leaf := ref[j+1:]; leaf != "" {
+			if _, ok := spec.BoxConfigFrom(uf.Box, leaf); ok {
+				return leaf, true
+			}
+		}
+	}
+	return "", false
 }
 
 // EnsureBoxChainSecrets is THE ensure for a pod's config: it makes the deploy's box-chain required

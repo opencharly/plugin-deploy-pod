@@ -129,6 +129,23 @@ var (
 	loadUnifiedForBox = loaderkit.LoadUnifiedViaExecutor
 )
 
+// loadProjectUnified loads the project's unified file through the SAME two legs every
+// reverse-channel project read uses: projectDirFor resolves the project DIRECTORY from the deploy
+// key, and loadUnifiedForBox reads that directory (a deploy key is not a path, so the loader cannot
+// take one). The error is returned, never flattened into "the project declares nothing": a reader
+// that treats a failed load as an empty project turns a load fault into an unrelated refusal
+// downstream.
+func loadProjectUnified(ctx context.Context, ex *sdk.Executor, box string) (*spec.UnifiedFile, bool, error) {
+	dir, err := projectDirFor(ctx, ex, box)
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve the project dir for %q: %w", box, err)
+	}
+	if dir == "" {
+		return nil, false, fmt.Errorf("the project for %q has no directory", box)
+	}
+	return loadUnifiedForBox(ctx, ex, dir)
+}
+
 // projectDirFor resolves the project dir through the SAME "deploy-plugins-connect" preamble
 // resolveDeployBoxNameLocal uses. build:ensure needs it to rebuild a project/box image into
 // the deploy's RUN-engine store when a registry pull misses — a bed's locally-built image is

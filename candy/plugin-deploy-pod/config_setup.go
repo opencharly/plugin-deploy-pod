@@ -294,7 +294,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 
-	deployVolumes, err := resolveDeployVolumes(ctx, ex, c, &dc)
+	deployVolumes, err := resolveDeployVolumes(c, &dc)
 	if err != nil {
 		return err
 	}
@@ -303,6 +303,38 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if err != nil {
 		return err
 	}
+
+	// The D-VOL-2 mount surface: the deployment's `mount:` map resolved through the ONE D-VOL-3
+	// mapping, then leased (D-VOL-6) and filled (D-PULL-1) BEFORE the container starts. The rendered
+	// `source:target[:opts]` values ride Security.Mounts, the extra-mount channel both the engine
+	// `start_plan` argv and the quadlet renderer already emit — so one insertion covers direct,
+	// quadlet and systemd-unit. The volume sources beside it are the CLI flags, the
+	// CHARLY_VOLUMES_<BOX> env var and the per-host overlay. Leases release when
+	// runConfig returns; the fills complete here, before any start.
+	//
+	// The unified file is loaded ONCE here and reused for the mounts' box chain and the secrets
+	// ensure below; the deploy's project-authored `mount:` map is a separate merged-tree read
+	// (loadProjectMounts), because it carries the deploy node's authored fields rather than the
+	// unified file.
+	uf, ufOK, ufErr := loadProjectUnified(ctx, ex, c.Box)
+	if ufErr != nil {
+		// A failed load is WARNED, never silently presented as "the project declares nothing":
+		// both readers below (the mounts' box chain and the secrets ensure) treat a nil file as
+		// an empty project, and a swallowed error there surfaces as an unrelated refusal (a mount
+		// with "no guest path"). Name the cause at the moment it is known.
+		fmt.Fprintf(os.Stderr, "Warning: loading the project for deploy %q failed (%v); the mount box chain and the secrets ensure see no project entries.\n", c.Box, ufErr)
+		uf = nil
+		ufOK = false
+	}
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance)
+	if err != nil {
+		return err
+	}
+	defer mounts.release()
+	if err := mounts.waitPulls(ctx); err != nil {
+		return fmt.Errorf("filling a mount's volume: %w", err)
+	}
+	security.Mounts = append(security.Mounts, mounts.args...)
 
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
 	// box→image naming rule (the namespace document's default.image_registry, then the box LEAF)
@@ -406,7 +438,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// appended to envVars here: the container's `Env:` is STATE, and DELIVERY is the unit's
 	// `Secret=<name>,type=env,target=<VAR>` reference, resolved by podman at REALIZE. Scoped to this
 	// deploy's box chain so no foreign candy's required secret is minted (see config_secret_env.go).
-	if uf, ok, ufErr := loadUnifiedForBox(ctx, ex, c.Box); ufErr == nil && ok && uf != nil {
+	if ufErr == nil && ufOK && uf != nil {
 		EnsureBoxChainSecrets(uf, dc, c.Box, c.Instance, deploykit.CredentialAccessViaExecutor(ctx, ex))
 	}
 

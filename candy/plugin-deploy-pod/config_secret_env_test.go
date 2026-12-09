@@ -282,8 +282,8 @@ func TestConfigSetupCallsTheSecretEnsure(t *testing.T) {
 			"(D-SEC-1); the unit may carry only the podman-secret reference")
 	}
 	// And the loader gate must still guard it: an unloaded project ensures nothing, silently.
-	if !strings.Contains(body, "loadUnifiedForBox(ctx, ex, c.Box)") {
-		t.Fatal("config_setup.go no longer gates the ensure on loadUnifiedForBox: a failed load " +
+	if !strings.Contains(body, "loadProjectUnified(ctx, ex, c.Box)") {
+		t.Fatal("config_setup.go no longer gates the ensure on loadProjectUnified: a failed load " +
 			"would silently ensure no secrets instead of skipping the seam")
 	}
 }

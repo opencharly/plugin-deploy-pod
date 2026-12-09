@@ -417,86 +417,12 @@ func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deplo
 	return realized, nil
 }
 
-// loadProjectVolume resolves the deploy's PROJECT-declared `volume:` override — the entity as
-// authored in the PROJECT's own charly.yml (e.g. a disposable check bed's `volume: [{name:
-// enc-data, type: encrypted}]`) — which the per-host overlay `loadDeploy` reads (LoadDeployConfig,
-// ~/.config/charly/charly.yml) never carries on its own. Resolved PLUGIN-SIDE (#55 Cone A Unit 3a):
-// the former "pod-config-project-volume" host seam (which re-loaded the merged tree via the core
-// the former host merged-tree read) is DELETED — this reads the SAME merged project+operator tree itself via
-// loaderkit.ResolveMergedTreeViaExecutor (the plugin-safe merged-tree resolver), keyed by
-// DeployKey exactly as the seam did. dir comes from the "deploy-plugins-connect" seam (the
-// authoritative host project dir + the kind-plugin connect the loader needs). Returns (nil, nil)
-// when the project declares no override for this deploy (or there is no project — labels-only).
-// loadProjectVolume is a package var (not a plain func) so resolveDeployVolumes' precedence tests
-// can stub the project-consult leg directly — the loader-over-executor path it now drives cannot be
-// mocked through a single HostBuild-kind stub the way the former one-shot seam could.
-var loadProjectVolume = func(ctx context.Context, ex *sdk.Executor, box, instance string) ([]spec.DeployVolume, error) {
-	var pre spec.DeployPluginsConnectReply
-	if err := hostBuild(ctx, ex, deployPluginsConnectKind, spec.DeployPluginsConnectRequest{Path: box}, &pre); err != nil || pre.Dir == "" {
-		return nil, nil
-	}
-	tree, err := loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, pre.Dir)
-	if err != nil {
-		return nil, err
-	}
-	node, ok := tree[spec.DeployKey(box, instance)]
-	if !ok || len(node.Volume) == 0 {
-		return nil, nil
-	}
-	return node.Volume, nil
-}
-
-// persistDeployVolumes mirrors persistResourceCaps' Security-write shape for Volume: seeds the
-// per-host overlay entry's Volume field with a project-declared volume override, exactly as a
-// --volume flag would, so the declaration takes effect on every subsequent read (charly config
-// status, the enc mount/unmount plan, …) without re-resolving the project each time. Also stamps
-// VolumeProjectChecked=true — the project consult happened THIS call, regardless of outcome — so
-// resolveDeployVolumes never repeats it (see that function's doc for why this bit must be
-// distinct from "the overlay entry exists").
-func persistDeployVolumes(ctx context.Context, ex *sdk.Executor, dc **deploykit.DeployConfig, c *spec.PodConfigSetupRequest, volumes []spec.DeployVolume) error {
-	key := spec.DeployKey(c.Box, c.Instance)
-	fresh, err := mutateDeploy(ctx, ex, "charly config persist-volumes", func(d *deploykit.DeployConfig) (bool, error) {
-		entry := d.Deploy[key]
-		entry.Volume = volumes
-		entry.VolumeProjectChecked = true
-		d.Deploy[key] = entry
-		return true, nil
-	})
-	if err != nil {
-		return err
-	}
-	*dc = fresh
-	return nil
-}
-
-// resolveDeployVolumes computes the deployVolumes list Setup applies for this run, in priority
-// order: CLI --volume/--bind/--encrypt flags > the CHARLY_VOLUMES_<BOX> env var > the per-host
-// overlay's existing Volume entry > the deploy's PROJECT-declared `volume:` override (a hit on
-// this LAST fallback is persisted into the overlay via persistDeployVolumes, exactly as a
-// --volume flag would, so the declaration takes effect and every subsequent read resolves it
-// without re-consulting the project). This is the exact fallback chain the volume-persistence gap
-// left incomplete: a project-declared deploy-level `volume:` (e.g. a disposable check bed's
-// `volume: [{type: encrypted}]` in box/<distro>/charly.yml) previously reached NONE of these — CLI
-// flags, env, and the overlay were all silent on it — so it was silently dropped and the encrypted
-// bind mount was never established (the check-enc-pod R10 regression). dc is a pointer-to-pointer
-// so a project-declared hit can seed a previously-nil overlay, mirroring persistResourceCaps.
-//
-// The project fallback fires ONLY when overlay.VolumeProjectChecked is NOT yet set for this
-// deploy key — an explicit "the project has already been consulted once" bit, NEVER a proxy
-// like overlay-key EXISTENCE or `len(overlay.Volume) == 0`. Both those proxies are ambiguous:
-// the SAME per-host overlay entry is ALSO written by unrelated Setup stages before
-// resolveDeployVolumes ever runs (the port-resolution block in config_setup.go creates the key
-// with its realized Publication the moment a deploy publishes ANY endpoint, and
-// persistResourceCaps writes it when a memory/cpu flag is set) — so "the key exists with an
-// empty Volume" is produced by BOTH "an unrelated write already happened" (project never
-// consulted; a project-declared volume on a PORTED deploy would be silently dropped on its
-// FIRST config — the round-3 BLOCKING regression this fix closes, RCA'd 2026-07-24) AND
-// "the project WAS consulted and genuinely declares nothing" (re-querying it every subsequent
-// `charly config`/`charly update` is the round-2 regression this fix ALSO must keep closed).
-// VolumeProjectChecked is the one bit that distinguishes them, set unconditionally by
-// persistDeployVolumes below on every project consult regardless of its result — mirroring
-// publication/resolved_image's "charly-written state, never authored" pattern (R3, same shape).
-func resolveDeployVolumes(ctx context.Context, ex *sdk.Executor, c *spec.PodConfigSetupRequest, dc **deploykit.DeployConfig) ([]spec.DeployVolume, error) {
+// resolveDeployVolumes returns the deployVolumes list Setup applies for this run: the
+// CLI --volume/--bind/--encrypt flags, else the CHARLY_VOLUMES_<BOX> env var, else the per-host
+// overlay's persisted Volume entry. The deployment's own volumes are its `mount:` map
+// (mount_resolve.go), and the project-authored `volume:` map is refused at load, so it is not a
+// source here.
+func resolveDeployVolumes(c *spec.PodConfigSetupRequest, dc **deploykit.DeployConfig) ([]spec.DeployVolume, error) {
 	deployVolumes := parseVolumeFlags(c)
 	if len(deployVolumes) == 0 {
 		deployVolumes = parseVolumeEnv(c.Box)
@@ -504,27 +430,16 @@ func resolveDeployVolumes(ctx context.Context, ex *sdk.Executor, c *spec.PodConf
 	if len(deployVolumes) > 0 {
 		return deployVolumes, nil
 	}
+	// The per-host overlay's Volume entry is the last source: it carries what a prior config
+	// persisted (a --volume flag's result). The project-authored `volume:` map is NOT read here:
+	// the cutover's schema rejects it (a load refusal, not a silent empty), so its arm is gone;
+	// the deploy's volumes are the `mount:` map (mount_resolve.go).
 	if *dc != nil {
-		if overlay, ok := (*dc).Deploy[spec.DeployKey(c.Box, c.Instance)]; ok && overlay.VolumeProjectChecked {
-			// The project has already been consulted once for this key: the overlay is
-			// authoritative, whether or not it carries a volume. Never re-consult the
-			// project on this path (the round-2 perf/correctness regression this bit closes).
+		if overlay, ok := (*dc).Deploy[spec.DeployKey(c.Box, c.Instance)]; ok {
 			return overlay.Volume, nil
 		}
 	}
-	// The project has NOT yet been consulted for this key (whether or not an overlay entry
-	// exists for OTHER reasons — ports, resource caps): consult it now, exactly once. The
-	// result — found or not — is persisted below so every subsequent call takes the branch
-	// above instead, regardless of what else touches this overlay entry in the meantime.
-	projectVolumes, err := loadProjectVolume(ctx, ex, c.Box, c.Instance)
-	if err != nil {
-		return nil, fmt.Errorf("resolving project-declared volumes: %w", err)
-	}
-	deployVolumes = projectVolumes
-	if err := persistDeployVolumes(ctx, ex, dc, c, deployVolumes); err != nil {
-		return nil, fmt.Errorf("persisting project-declared volumes: %w", err)
-	}
-	return deployVolumes, nil
+	return nil, nil
 }
 
 // directDeployMarker + its dir/path/write/remove/IsDirectDeploy mirror the former charly-core

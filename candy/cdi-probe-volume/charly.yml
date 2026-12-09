@@ -11,9 +11,9 @@ cdi-probe-volume:
             arch:
                 package:
                     - coreutils
-        volume:
-            - name: probe
-              path: /data
+        mount:
+            probe:
+                path: /data
         plan:
             - check: fixture
               id: fixture

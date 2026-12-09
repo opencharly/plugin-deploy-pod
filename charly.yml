@@ -406,10 +406,10 @@ pod-cdi-keepid-bind:
         # This bed proves the user-namespace + CDI contract, not the base's freshness.
         image: arch-cdi-probe
         disposable: true
-        volume:
-            - name: probe
-              type: bind
-              host: /tmp/charly-cdi-keepid-bind
+        mount:
+            probe:
+                type: bind
+                host: /tmp/charly-cdi-keepid-bind
 
 pod-cdi-keepid-template:
     local:
@@ -678,9 +678,9 @@ pdp-nested-volumes:
             owns the path (D-VOL-1); the deploy places only the bind's host (D-VOL-2).
         candy:
             - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
-        volume:
-            - name: project
-              path: /workspace
+        mount:
+            project:
+                path: /workspace
         plan:
             - check: fixture
               id: fixture
@@ -725,10 +725,10 @@ pdp-nested-unmounted:
         disposable: true
         lifecycle: dev
         # The bind is deliberately NOT this project's directory.
-        volume:
-            - name: project
-              type: bind
-              host: /tmp/pdp-not-mounted-host
+        mount:
+            project:
+                type: bind
+                host: /tmp/pdp-not-mounted-host
         nested-child:
             pod:
                 image: pdp-nested-child-box
@@ -776,3 +776,149 @@ check-nested-overlay-host-build:
                     ${CHARLY_BIN} box build pdp-nested-parent-box >/dev/null
                     ${CHARLY_BIN} box build pdp-nested-child-box >/dev/null
                     ${CHARLY_BIN} deploy add pdp-nested-unmounted
+
+# ---------------------------------------------------------------------------
+# THE R10 BED for the D-VOL mount surface's fill (D-PULL-1, D-VOL-4): a deployment's `mount:`
+# names a volume whose content a candy's `pull:` fills at `charly config`, before the container
+# starts. The bed proves the fill END TO END on the plugin built from this worktree: absence
+# before, the fill at config, presence after — a content only the fill could have produced.
+#
+# The pull arm is a `url:` over `file://` (the fixture's source is a file the bed writes): all
+# three `pull:` arms execute from a production config — `url` via the SDK's fetcher, `command` via
+# the host runner the plugin wires, `source` via the SDK's local resolver — and this bed measures
+# the url arm's fill end to end.
+#
+# The bind root is a bed-owned scratch path, cleared and recreated by the absence step, so a
+# re-run starts from the same state and the assertion measures the fill, not a leftover.
+# ---------------------------------------------------------------------------
+
+mount-fill-fixture:
+    candy:
+        description: |-
+            Test fixture for the mount-fill bed: declares ONE mount point whose `pull:` row the
+            bed asserts. Not an installable layer.
+        distro:
+            fedora:
+                package:
+                    - coreutils
+        mount:
+            data:
+                path: /data
+                writable: true
+                pull:
+                    - url: file:///var/tmp/charly-check-mount-fill/payload.txt
+                      to: seed.txt
+        plan:
+            - check: the fixture declares the data mount point
+              id: fixture
+              context: [build]
+              file:
+                  path: /data/mount-fill-fixture-marker
+                  exists: false
+
+mount-fill-image:
+    candy:
+        description: |-
+            Fixture image for the mount-fill bed: the fedora base plus the candy that declares the
+            `data` mount point and its `pull:` row, so the deployment's mount resolves a fill.
+        base: docker.io/library/fedora:43
+        build: [rpm]
+        distro: [fedora]
+        candy:
+            - mount-fill-fixture
+        plan:
+            - check: the fixture image resolves a bootable fedora userland
+              id: mount-fill-userland
+              context: [build]
+              command: "test -f /etc/os-release"
+
+pod-mount-fill:
+    pod:
+        image: mount-fill-image
+        disposable: true
+        mount:
+            data:
+                type: bind
+                host: /var/tmp/charly-check-mount-fill/root
+
+mount-fill-template:
+    local:
+        description: |-
+            Minimal kind:local template for the mount-fill bed: composes THIS repo's out-of-tree
+            `plugin-deploy-pod` candy so the host builds the plugin from this worktree, and carries
+            no plan — the checks live on the bed that derives from it.
+        candy:
+            - plugin-deploy-pod
+
+check-pod-mount-fill:
+    local:
+        from: mount-fill-template
+        host: local
+        disposable: true
+        lifecycle: test
+        plan:
+            - check: >-
+                ABSENCE BEFORE THE FILL: the bed's bind root is cleared and the pull's source file
+                written, so the target the fill produces is measurably absent.
+              id: mount-fill-absent-before
+              context: [runtime]
+              timeout: 300s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-FILL-ABSENT-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ROOT=/var/tmp/charly-check-mount-fill/root
+                    SRC=/var/tmp/charly-check-mount-fill/payload.txt
+                    rm -rf /var/tmp/charly-check-mount-fill
+                    mkdir -p "$ROOT"
+                    printf 'mount-fill-payload\n' > "$SRC"
+                    test ! -e "$ROOT/seed.txt" || { echo "the target already exists before the fill"; exit 1; }
+                    ls -la "$ROOT"
+                    echo MOUNT-FILL-ABSENT-OK
+            - check: >-
+                THE FILL RUNS AT CONFIG: `charly config` on the disposable deploy resolves the
+                mount's `pull:` row and fills the bind root (D-PULL-1, D-VOL-4), its failure
+                surfacing as the command's own non-zero exit.
+              id: mount-fill-runs-at-config
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    ${CHARLY_BIN} box build mount-fill-image > .check/mount-fill-build.log 2>&1 || { tail -20 .check/mount-fill-build.log; exit 1; }
+                    ${CHARLY_BIN} config pod-mount-fill > .check/mount-fill-config.log 2>&1; rc=$?
+                    grep -Ev '^plugin ' .check/mount-fill-config.log | tail -8 || true
+                    echo "charly config rc=$rc"
+                    [ "$rc" -eq 0 ] || exit "$rc"
+            - check: >-
+                PRESENCE AFTER THE FILL: the bind root carries the pulled payload — a content only
+                the fill could have produced.
+              id: mount-fill-present-after
+              context: [runtime]
+              timeout: 300s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-FILL-PRESENT-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ROOT=/var/tmp/charly-check-mount-fill/root
+                    test -f "$ROOT/seed.txt" || { echo "the fill did not write the target"; ls -la "$ROOT" 2>&1 || true; exit 1; }
+                    grep -q 'mount-fill-payload' "$ROOT/seed.txt" || { echo "the target has unexpected content"; cat "$ROOT/seed.txt"; exit 1; }
+                    cat "$ROOT/seed.txt"
+                    echo MOUNT-FILL-PRESENT-OK
+            - check: the disposable deploy is removed so the bed leaves nothing running
+              id: mount-fill-cleaned-up
+              context: [runtime]
+              timeout: 600s
+              exit_status: 0
+              command:
+                in_container: false
+                command: '${CHARLY_BIN} deploy del pod-mount-fill >/dev/null 2>&1 || true; echo MOUNT-FILL-CLEANUP-OK'
