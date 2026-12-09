@@ -981,24 +981,32 @@ need-grant-fixture-gpu-amd:
 
 need-grant-kvm-image:
     candy:
+        description: |-
+            The fixture image whose stack declares `device: {kvm}`, built locally so the need label is baked by the resolved stack.
         base: overlay-base
         candy:
             - need-grant-fixture-kvm
 
 need-grant-gpu-nvidia-image:
     candy:
+        description: |-
+            The fixture image whose stack declares an nvidia gpu need, built locally so the need label is baked by the resolved stack.
         base: overlay-base
         candy:
             - need-grant-fixture-gpu-nvidia
 
 need-grant-gpu-amd-image:
     candy:
+        description: |-
+            The fixture image whose stack declares an amd gpu need, built locally so the need label is baked by the resolved stack.
         base: overlay-base
         candy:
             - need-grant-fixture-gpu-amd
 
 pod-need-grant-none:
     pod:
+        description: |-
+            The negative grant case: a pod deploy that declares no need, so it must render no AddDevice, no GroupAdd and no GPU auto-env.
         image: overlay-base
         disposable: true
 
@@ -1017,16 +1025,22 @@ pod-need-grant-nested:
 
 pod-need-grant-kvm:
     pod:
+        description: |-
+            A pod deploy declaring `device: {kvm}`: it must be granted exactly /dev/kvm.
         image: need-grant-kvm-image
         disposable: true
 
 pod-need-grant-gpu-nvidia:
     pod:
+        description: |-
+            A pod deploy declaring an nvidia gpu need: it must be granted exactly that vendor's CDI device.
         image: need-grant-gpu-nvidia-image
         disposable: true
 
 pod-need-grant-gpu-amd:
     pod:
+        description: |-
+            A pod deploy declaring an amd gpu need: it must be granted exactly that vendor's CDI device.
         image: need-grant-gpu-amd-image
         disposable: true
 
@@ -1040,6 +1054,8 @@ need-grant-template:
 
 check-pod-need-grant:
     local:
+        description: |-
+            The R10 bed for the grant-only-from-need boundary: it builds the fixture images locally and asserts the emitted unit for each declared-need case and for a deployment whose need is derived from an inner node (D-NEST-7).
         from: need-grant-template
         host: local
         disposable: true
