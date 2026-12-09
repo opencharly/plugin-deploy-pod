@@ -50,7 +50,10 @@ on:
 
 permissions:
   contents: write
-  pull-requests: read
+  # The reusable's tag job enqueues an armed PR (opencharly/.github#450), and a reusable's
+  # permissions are a ceiling its caller must match: with `read` here every run fails at
+  # startup. This is the grant `scripts/reconcile-tag-on-merge-callers.sh` writes.
+  pull-requests: write
 
 jobs:
   wait-for-merge:
