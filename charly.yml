@@ -926,12 +926,12 @@ check-pod-mount-fill:
 # ---------------------------------------------------------------------------
 # THE R10 BED for the NEED-BASED DEVICE GRANT (opencharly/plugin-deploy-pod#133, D-HW-1).
 #
-# WHY THIS BED EXISTS: the pod config path used to emit every detected host device into every
-# pod (kvm, vhost-*, fuse, tun, hwrng, the render nodes, keep-groups) plus the GPU auto-env, and
-# a GPU host implied a lease for every pod. D-HW-1 grants only on a declared need: detection now
-# answers only whether the host CAN grant one. This bed configures three disposable pods on the
-# ACTIVE binary — one with no need, one whose candy declares `device: {kvm: {}}`, one whose candy
-# declares `gpu: {}` — and reads the units the config path WRITES.
+# WHY THIS BED EXISTS: D-HW-1 grants only on a declared need; detection answers only whether the
+# host CAN grant one, and a deployment with no need is granted nothing. This bed configures
+# disposable pods on the ACTIVE binary — one with no need, one whose candy declares
+# `device: {kvm: {}}`, one whose candy declares that vendor's gpu need, and one inside a pod body
+# carrying an inner pod (the derived device fuse+tun, D-NEST-7) — and reads the units the config
+# path WRITES.
 #
 # THE CANDIES ARE THE NEED's SOURCE: the need label is baked at image build from the resolved
 # stack (box + candies), so each fixture image composes a tiny candy that declares exactly one

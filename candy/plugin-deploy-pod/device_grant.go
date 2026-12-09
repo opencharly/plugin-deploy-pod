@@ -60,8 +60,8 @@ func hostDeviceGrant(need *spec.Need, detected spec.DetectedDevices, detectionAn
 
 // gpuNeedGrant grants a `gpu` need: the vendor CDI device(s) the stack declares, or — for a
 // vendorless `gpu: {}` (D-HW-9) — the vendor the host actually has. It grants NOTHING else: no
-// keep-groups, no raw /dev/dri or /dev/kfd nodes and no DRINODE/HSA environment, because R1A
-// measured that the vendor CDI device alone is sufficient on podman.
+// keep-groups, no raw /dev/dri or /dev/kfd nodes and no DRINODE/HSA environment; the vendor CDI
+// device alone is sufficient on podman.
 func gpuNeedGrant(need *spec.Need, detected spec.DetectedDevices, detectionAnswered bool) (deviceGrant, error) {
 	var grant deviceGrant
 	if need.Gpu == nil {
