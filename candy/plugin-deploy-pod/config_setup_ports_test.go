@@ -104,6 +104,30 @@ func TestResolveDeployPublications_NoEndpointsIsNoop(t *testing.T) {
 	}
 }
 
+// TestResolveDeployPublications_EmptyPublishPublishesNothing proves D-DEF-6/D-PUB-1 at the plugin
+// seam: a deployment whose resolved publish map is empty publishes nothing. "Publish every
+// provided endpoint" is the entry default `publish: {default: {}}`, which charly's linker expands
+// over the declared endpoints before this plugin sees the entry; an empty map is not that form.
+func TestResolveDeployPublications_EmptyPublishPublishesNothing(t *testing.T) {
+	saveStub := &saveDeployStub{}
+	saveStub.install(t)
+	ex := sdk.NewInProcExecutor(&fakeVolumeExecutorServiceClient{})
+	meta := &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Transport: "tcp"}}}
+
+	var dc *deploykit.DeployConfig
+	key := spec.DeployKey("check-empty-publish-pod", "")
+	got, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, nil)
+	if err != nil {
+		t.Fatalf("resolveDeployPublications() error = %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("realized = %+v, want no publication for an empty resolved publish map", got)
+	}
+	if saveStub.called {
+		t.Error("resolveDeployPublications() wrote for an empty resolved publish map — want a no-op")
+	}
+}
+
 // TestEnsureDeployEntryImage_FirstConfigStaysWritable is the plugin-deploy-pod#93 regression arm.
 // A deploy absent from the per-host config gets its `image:` in its own locked mutation BEFORE the
 // other per-deploy writers, so every later write in the same `charly config` run — and every retry

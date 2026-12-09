@@ -220,9 +220,8 @@ func TestResolveDeployRefLocal_QualifiesTheBoxBuildRef(t *testing.T) {
 }
 
 // TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry: the registry is the namespace
-// document's default.image_registry — nothing but the effective image_registry names where a box
-// is published (D-CANDY-10). A box carries no publish home of its own (the box-level `registry:`
-// field is gone), so the document is the only source.
+// document's default.image_registry; a box has no publish home of its own (D-CANDY-10), and the
+// box build publishes under the same one.
 func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 	const (
 		registry = "ghcr.io/opencharly"
@@ -242,6 +241,6 @@ func TestProjectBoxRegistry_IsTheNamespaceDocumentsImageRegistry(t *testing.T) {
 		return project, true, nil
 	}
 	if got := projectBoxRegistry(context.Background(), nil, "charly.check-sidecar-pod", "charly."+leaf); got != registry {
-		t.Fatalf("projectBoxRegistry = %q, want the namespace document's default.image_registry %q (a box's own registry is no publish home, D-CANDY-10)", got, registry)
+		t.Fatalf("projectBoxRegistry = %q, want the namespace document's default.image_registry %q (a box has no publish home of its own, D-CANDY-10)", got, registry)
 	}
 }
