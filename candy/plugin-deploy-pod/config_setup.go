@@ -313,8 +313,13 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	//
 	// The unified file is loaded ONCE here and reused for the mounts' box chain and the secrets
 	// ensure below, so a config does not pay for the same project load twice.
-	uf, ufOK, ufErr := loadUnifiedForBox(ctx, ex, c.Box)
+	uf, ufOK, ufErr := loadProjectUnified(ctx, ex, c.Box)
 	if ufErr != nil {
+		// A failed load is WARNED, never silently presented as "the project declares nothing":
+		// both readers below (the mounts' box chain and the secrets ensure) treat a nil file as
+		// an empty project, and a swallowed error there surfaces as an unrelated refusal (a mount
+		// with "no guest path"). Name the cause at the moment it is known.
+		fmt.Fprintf(os.Stderr, "Warning: loading the project for deploy %q failed (%v); the mount box chain and the secrets ensure see no project entries.\n", c.Box, ufErr)
 		uf = nil
 		ufOK = false
 	}

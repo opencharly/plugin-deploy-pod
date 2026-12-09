@@ -796,10 +796,10 @@ mount-fill-fixture:
         description: |-
             Test fixture for the mount-fill bed: declares ONE mount point whose `pull:` row the
             bed asserts. Not an installable layer.
-        check:
-            - check: the fixture declares the data mount point
-              command:
-                  command: 'true'
+        distro:
+            fedora:
+                package:
+                    - coreutils
         mount:
             data:
                 path: /data
@@ -807,6 +807,11 @@ mount-fill-fixture:
                 pull:
                     - url: file:///var/tmp/charly-check-mount-fill/payload.txt
                       to: seed.txt
+        plan:
+            - check: the fixture declares its mount point and the bed asserts the fill
+              id: fixture
+              context: [build]
+              command: "true"
 
 mount-fill-image:
     candy:

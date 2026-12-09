@@ -129,6 +129,22 @@ var (
 	loadUnifiedForBox = loaderkit.LoadUnifiedViaExecutor
 )
 
+// loadProjectUnified loads the project's unified file the way EVERY reverse-channel project read
+// does: the deploy key resolves the project DIRECTORY through projectConnect, and the unified
+// loader reads that directory. A deploy key is not a path, so passing one to the loader fails —
+// and a caller that swallows that failure sees an EMPTY project, which is how a mount's box chain
+// lost its mount point ("no guest path — set mount.path or declare a candy mount point").
+func loadProjectUnified(ctx context.Context, ex *sdk.Executor, box string) (*spec.UnifiedFile, bool, error) {
+	var pre spec.DeployPluginsConnectReply
+	if err := projectConnect(ctx, ex, box, &pre); err != nil {
+		return nil, false, fmt.Errorf("connect the project for %q: %w", box, err)
+	}
+	if pre.Dir == "" {
+		return nil, false, fmt.Errorf("the project for %q has no directory", box)
+	}
+	return loadUnifiedForBox(ctx, ex, pre.Dir)
+}
+
 // projectDirFor resolves the project dir through the SAME "deploy-plugins-connect" preamble
 // resolveDeployBoxNameLocal uses. build:ensure needs it to rebuild a project/box image into
 // the deploy's RUN-engine store when a registry pull misses — a bed's locally-built image is
