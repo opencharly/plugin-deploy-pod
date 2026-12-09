@@ -330,7 +330,10 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 // map for this deploy (or there is no project). It is a package var so a unit test can stub it.
 var loadProjectMounts = func(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Mount, error) {
 	dir, err := projectDirFor(ctx, ex, box)
-	if err != nil || dir == "" {
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project dir for %q: %w", box, err)
+	}
+	if dir == "" {
 		return nil, nil
 	}
 	tree, err := loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, dir)

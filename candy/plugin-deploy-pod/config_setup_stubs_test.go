@@ -1,12 +1,11 @@
 package deploypod
 
-// config_setup_stubs_test.go — the overlay-write stub the config tests share. The #55 coneC-dsh
-// seam-collapse moved the per-host overlay write PLUGIN-SIDE (deploykit.SaveDeployConfig over the
-// loader-threaded Primaries leg), so a unit test must NOT drive the real write (it would touch the
-// operator's real ~/.config/charly/charly.yml). `called` records whether the persist fired and
-// `lastDC` captures the config it ran against; `disk` is the fake on-disk overlay the locked
-// read-modify-write cycle reads and writes, so successive calls accumulate as two concurrent
-// charly processes do.
+// config_setup_stubs_test.go — the overlay-write stub the config tests share. The per-host overlay
+// write runs plugin-side (deploykit.SaveDeployConfig over the loader-threaded Primaries leg), so a
+// unit test must not drive the real write: it would touch the operator's real
+// ~/.config/charly/charly.yml. `called` records whether the persist fired and `lastDC` captures
+// the config it ran against; `disk` is the fake on-disk overlay the locked read-modify-write cycle
+// reads and writes, so successive calls accumulate as two concurrent charly processes do.
 
 import (
 	"context"

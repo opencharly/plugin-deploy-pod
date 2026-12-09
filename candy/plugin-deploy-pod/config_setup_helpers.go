@@ -422,39 +422,12 @@ func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deplo
 // enc-data, type: encrypted}]`) — which the per-host overlay `loadDeploy` reads (LoadDeployConfig,
 // ~/.config/charly/charly.yml) never carries on its own. Resolved PLUGIN-SIDE (#55 Cone A Unit 3a):
 // the former "pod-config-project-volume" host seam (which re-loaded the merged tree via the core
-// the former host merged-tree read) is DELETED — this reads the SAME merged project+operator tree itself via
-// loaderkit.ResolveMergedTreeViaExecutor (the plugin-safe merged-tree resolver), keyed by
-// DeployKey exactly as the seam did. dir comes from the "deploy-plugins-connect" seam (the
-// authoritative host project dir + the kind-plugin connect the loader needs). Returns (nil, nil)
-// when the project declares no override for this deploy (or there is no project — labels-only).
 
-// resolveDeployVolumes computes the deployVolumes list Setup applies for this run, in priority
-// order: CLI --volume/--bind/--encrypt flags > the CHARLY_VOLUMES_<BOX> env var > the per-host
-// overlay's existing Volume entry > the deploy's PROJECT-declared `volume:` override (a hit on
-// this LAST fallback is persisted into the overlay via persistDeployVolumes, exactly as a
-// --volume flag would, so the declaration takes effect and every subsequent read resolves it
-// without re-consulting the project). This is the exact fallback chain the volume-persistence gap
-// left incomplete: a project-declared deploy-level `volume:` (e.g. a disposable check bed's
-// `volume: [{type: encrypted}]` in box/<distro>/charly.yml) previously reached NONE of these — CLI
-// flags, env, and the overlay were all silent on it — so it was silently dropped and the encrypted
-// bind mount was never established (the check-enc-pod R10 regression). dc is a pointer-to-pointer
-// so a project-declared hit can seed a previously-nil overlay, mirroring persistResourceCaps.
-//
-// The project fallback fires ONLY when overlay.VolumeProjectChecked is NOT yet set for this
-// deploy key — an explicit "the project has already been consulted once" bit, NEVER a proxy
-// like overlay-key EXISTENCE or `len(overlay.Volume) == 0`. Both those proxies are ambiguous:
-// the SAME per-host overlay entry is ALSO written by unrelated Setup stages before
-// resolveDeployVolumes ever runs (the port-resolution block in config_setup.go creates the key
-// with its realized Publication the moment a deploy publishes ANY endpoint, and
-// persistResourceCaps writes it when a memory/cpu flag is set) — so "the key exists with an
-// empty Volume" is produced by BOTH "an unrelated write already happened" (project never
-// consulted; a project-declared volume on a PORTED deploy would be silently dropped on its
-// FIRST config — the round-3 BLOCKING regression this fix closes, RCA'd 2026-07-24) AND
-// "the project WAS consulted and genuinely declares nothing" (re-querying it every subsequent
-// `charly config`/`charly update` is the round-2 regression this fix ALSO must keep closed).
-// VolumeProjectChecked is the one bit that distinguishes them, set unconditionally by
-// persistDeployVolumes below on every project consult regardless of its result — mirroring
-// publication/resolved_image's "charly-written state, never authored" pattern (R3, same shape).
+// resolveDeployVolumes returns the deployVolumes list Setup applies for this run: the
+// CLI --volume/--bind/--encrypt flags, else the CHARLY_VOLUMES_<BOX> env var, else the per-host
+// overlay's persisted Volume entry. The deployment's own volumes are its `mount:` map
+// (mount_resolve.go), and the project-authored `volume:` map is refused at load, so it is not a
+// source here.
 func resolveDeployVolumes(ctx context.Context, ex *sdk.Executor, c *spec.PodConfigSetupRequest, dc **deploykit.DeployConfig) ([]spec.DeployVolume, error) {
 	deployVolumes := parseVolumeFlags(c)
 	if len(deployVolumes) == 0 {

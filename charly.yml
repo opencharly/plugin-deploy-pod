@@ -808,10 +808,12 @@ mount-fill-fixture:
                     - url: file:///var/tmp/charly-check-mount-fill/payload.txt
                       to: seed.txt
         plan:
-            - check: the fixture declares its mount point and the bed asserts the fill
+            - check: the fixture declares the data mount point
               id: fixture
               context: [build]
-              command: "true"
+              file:
+                  path: /data/mount-fill-fixture-marker
+                  exists: false
 
 mount-fill-image:
     candy:
