@@ -35,7 +35,7 @@ func deploykitQuadlet(t *testing.T, nvidia bool, security spec.SecurityConfig) s
 
 // TestHostDeviceGrantGrantsOnlyADeclaredNeed is the C8 control for D-HW-1: a deployment with no
 // need gets NOTHING, and each declared need maps to exactly one grant. It cannot pass on the
-// pre-change tree, where the grant was detectDevices' whole reply.
+// the grant reads detection's can-grant answer, never its device list.
 func TestHostDeviceGrantGrantsOnlyADeclaredNeed(t *testing.T) {
 	nvidiaHost := spec.DetectedDevices{GPU: true, Devices: []string{"/dev/dri/renderD128", "/dev/kvm", "/dev/fuse", "/dev/net/tun"}}
 	amdHost := spec.DetectedDevices{AMDGPU: true, AMDGFXVersion: "10.3.0", RenderNode: "/dev/dri/renderD129", Devices: []string{"/dev/dri/renderD129", "/dev/kfd", "/dev/kvm"}}

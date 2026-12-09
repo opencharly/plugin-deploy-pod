@@ -1112,11 +1112,9 @@ func buildStartArgs(sel podSelection, imageRef string, uid, gid int, ports []str
 	return argv, err
 }
 
-// appendEnvUnique was ported from charly-core's devices.go; that copy became a
-// dead-code-radical-removal-batch deletion (zero real callers once pod config-setup moved
-// here) — THIS copy is the live one. The GPU auto-env and keep-groups helpers beside it are
-// GONE with the blanket device grant: a declared need grants the vendor CDI device and nothing
-// else (D-HW-1, R1A).
+// appendEnvUnique appends one `key=value` unless the list already carries that key. GPU
+// auto-env and keep-groups have no helper here: a declared need grants the vendor CDI device
+// and nothing else (D-HW-1).
 func appendEnvUnique(envVars []string, kv string) []string {
 	key := strings.SplitN(kv, "=", 2)[0] + "="
 	for _, e := range envVars {

@@ -1,9 +1,8 @@
 package deploypod
 
 // device_grant.go — the host-device GRANT a pod emits from its stack's DECLARED need
-// (D-HW-1, D-CAP-6, D-HW-9). It replaces the blanket "grant every detected host device"
-// mechanism: detection now answers only whether the host CAN grant a declared need
-// (D-HW-3), and a deployment with no need is granted nothing.
+// (D-HW-1, D-CAP-6, D-HW-9). Detection answers only whether the host CAN grant a declared
+// need (D-HW-3); it never grants, and a deployment with no need is granted nothing.
 
 import (
 	"fmt"
@@ -74,9 +73,9 @@ func gpuNeedGrant(need *spec.Need, detected spec.DetectedDevices, detectionAnswe
 	}
 	sort.Strings(vendors)
 	if len(vendors) == 0 {
-		// `gpu: {}` names no vendor: any GPU the host has satisfies it (D-HW-9). With no
+		// `gpu: {}` names no vendor: any GPU the host has satisfies it (D-HW-9). Without a
 		// detection answer there is nothing to choose by, so the engine's stock CDI vendor
-		// (NVIDIA) is the grant, as it was the default before the need model.
+		// (NVIDIA) is the grant; with one, the detected vendor decides.
 		switch {
 		case !detectionAnswered:
 			grant.NVIDIA = true

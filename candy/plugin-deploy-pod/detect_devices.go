@@ -53,7 +53,7 @@ func gpuProbe(ctx context.Context, ex *sdk.Executor, action string) (spec.GpuPro
 // failed, which the grant reads as "no can-grant answer" instead of "the host has no device"
 // (D-HW-1: detection only answers whether the host CAN grant a declared need). A detected GPU
 // on a CDI engine also runs the ensure-cdi probe (the pod lifecycle's resolvePodRuntimeImage
-// step bundles it into the SAME call, R3 — the former seam's exact sequencing).
+// step runs it in the SAME call).
 func detectDevices(ctx context.Context, ex *sdk.Executor, noAutoDetect bool, engine string) (spec.DetectedDevices, bool) {
 	var detected spec.DetectedDevices
 	answered := false
