@@ -313,7 +313,9 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// runConfig returns; the fills complete here, before any start.
 	//
 	// The unified file is loaded ONCE here and reused for the mounts' box chain and the secrets
-	// ensure below, so a config does not pay for the same project load twice.
+	// ensure below; the deploy's project-authored `mount:` map is a separate merged-tree read
+	// (loadProjectMounts), because it carries the deploy node's authored fields rather than the
+	// unified file.
 	uf, ufOK, ufErr := loadProjectUnified(ctx, ex, c.Box)
 	if ufErr != nil {
 		// A failed load is WARNED, never silently presented as "the project declares nothing":

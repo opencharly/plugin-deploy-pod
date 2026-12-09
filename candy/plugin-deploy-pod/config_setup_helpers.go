@@ -417,12 +417,6 @@ func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deplo
 	return realized, nil
 }
 
-// loadProjectVolume resolves the deploy's PROJECT-declared `volume:` override — the entity as
-// authored in the PROJECT's own charly.yml (e.g. a disposable check bed's `volume: [{name:
-// enc-data, type: encrypted}]`) — which the per-host overlay `loadDeploy` reads (LoadDeployConfig,
-// ~/.config/charly/charly.yml) never carries on its own. Resolved PLUGIN-SIDE (#55 Cone A Unit 3a):
-// the former "pod-config-project-volume" host seam (which re-loaded the merged tree via the core
-
 // resolveDeployVolumes returns the deployVolumes list Setup applies for this run: the
 // CLI --volume/--bind/--encrypt flags, else the CHARLY_VOLUMES_<BOX> env var, else the per-host
 // overlay's persisted Volume entry. The deployment's own volumes are its `mount:` map

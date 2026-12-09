@@ -24,13 +24,19 @@ package deploypod
 // per-host overlay it persisted — the project-authored `volume:` map is refused at load.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
@@ -321,13 +327,20 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 		RuntimeDir:         runtimeDir,
 		StateDir:           stateDir,
 		SELinux:            deploykit.HostSELinuxEnabled(),
+		PullEnv: deploykit.PullEnv{
+			// A `pull:` row's `command` arm (and its `unless:` guard) runs on the host, under the
+			// row's own timeout; url rows use the SDK's FetchURL and source rows its
+			// LocalSourceResolver defaults, so all three D-PULL-1 arms are reachable.
+			RunCommand: runPullCommand,
+			Logf:       func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
+		},
 	})
 }
 
 // loadProjectMounts resolves the deploy's PROJECT-authored `mount:` map — the D-VOL-2 form as
-// written in the project's own charly.yml — over the SAME merged-tree loader path resolveDeployVolumes
-// uses for the project-declared `volume:` override. Returns nil when the project declares no mount
-// map for this deploy (or there is no project). It is a package var so a unit test can stub it.
+// written in the project's own charly.yml — over the merged-tree loader path (its own read: the
+// unified file the caller holds is a different load). Returns nil when the project declares no
+// mount map for this deploy (or there is no project). It is a package var so a unit test can stub it.
 var loadProjectMounts = func(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Mount, error) {
 	dir, err := projectDirFor(ctx, ex, box)
 	if err != nil {
@@ -359,6 +372,30 @@ func projectMountsFromTree(tree map[string]spec.DeployNode, key string) map[stri
 // A candy body that does not decode is skipped — it is another candy's malformed manifest, not
 // this deploy's, and failing the whole config over it would be worse than the missing mount point
 // (which the resolver reports if a mount actually needs it).
+// runPullCommand runs a `pull:` row's command arm on the host: the row's shell, the row's named
+// user when it carries one (the invoking user otherwise). The context carries the row's timeout.
+func runPullCommand(ctx context.Context, command, runAs string) (string, string, int, error) {
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	if runAs != "" {
+		if u, err := user.Lookup(runAs); err == nil {
+			uid, _ := strconv.Atoi(u.Uid)
+			gid, _ := strconv.Atoi(u.Gid)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		}
+	}
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return out.String(), errb.String(), ee.ExitCode(), nil
+		}
+		return out.String(), errb.String(), -1, err
+	}
+	return out.String(), errb.String(), 0, nil
+}
+
 func boxMountPoints(uf *spec.UnifiedFile, base string) map[string]spec.MountPoint {
 	out := map[string]spec.MountPoint{}
 	for _, name := range boxCandyChain(uf, base) {
@@ -368,6 +405,10 @@ func boxMountPoints(uf *spec.UnifiedFile, base string) map[string]spec.MountPoin
 		}
 		var candy spec.Candy
 		if err := json.Unmarshal(body, &candy); err != nil {
+			// A candy whose body does not decode cannot contribute a mount point; say WHICH candy,
+			// so a missing guest path is never reported against the mount when the cause is a
+			// malformed neighbour.
+			fmt.Fprintf(os.Stderr, "Warning: candy %q in the box chain of %q does not decode (%v); its mount points are not read.\n", name, base, err)
 			continue
 		}
 		for key, mp := range candy.Mount {
