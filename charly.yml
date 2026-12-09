@@ -950,12 +950,6 @@ need-grant-fixture-kvm:
             fedora:
                 package:
                     - bash
-        plan:
-            - check: the fixture candy is loadable
-              id: need-grant-kvm-fixture-ok
-              context:
-                - build
-              command: "true"
 
 need-grant-fixture-gpu-nvidia:
     candy:
@@ -970,12 +964,6 @@ need-grant-fixture-gpu-nvidia:
             fedora:
                 package:
                     - bash
-        plan:
-            - check: the fixture candy is loadable
-              id: need-grant-gpu-nvidia-fixture-ok
-              context:
-                - build
-              command: "true"
 
 need-grant-fixture-gpu-amd:
     candy:
@@ -990,12 +978,6 @@ need-grant-fixture-gpu-amd:
             fedora:
                 package:
                     - bash
-        plan:
-            - check: the fixture candy is loadable
-              id: need-grant-gpu-amd-fixture-ok
-              context:
-                - build
-              command: "true"
 
 need-grant-kvm-image:
     candy:
