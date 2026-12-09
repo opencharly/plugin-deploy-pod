@@ -131,9 +131,9 @@ var (
 
 // loadProjectUnified loads the project's unified file the way EVERY reverse-channel project read
 // does: the deploy key resolves the project DIRECTORY through projectConnect, and the unified
-// loader reads that directory. A deploy key is not a path, so passing one to the loader fails —
-// and a caller that swallows that failure sees an EMPTY project, which is how a mount's box chain
-// lost its mount point ("no guest path — set mount.path or declare a candy mount point").
+// loader reads that directory (a deploy key is not a path, so the loader cannot take one). The
+// error is returned, never flattened into "the project declares nothing": a reader that treats a
+// failed load as an empty project turns a load fault into an unrelated refusal downstream.
 func loadProjectUnified(ctx context.Context, ex *sdk.Executor, box string) (*spec.UnifiedFile, bool, error) {
 	var pre spec.DeployPluginsConnectReply
 	if err := projectConnect(ctx, ex, box, &pre); err != nil {
