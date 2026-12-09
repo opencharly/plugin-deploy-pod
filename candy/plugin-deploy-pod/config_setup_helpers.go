@@ -772,13 +772,21 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 
 		// Device detection runs plugin-side (detect_devices.go). The former seam call passed an
 		// empty request (NoAutoDetect=false, Engine="") and SWALLOWED the error — the
-		// never-failing detectDevices helper matches that (a probe miss degrades to zero devices
-		// + a stderr note, never aborts the batch).
-		detected := detectDevices(ctx, ex, false, "")
+		// never-failing detectDevices helper matches that (a probe miss degrades to a zero reply,
+		// which the grant reads as "no can-grant answer", never as "the host has no device").
+		detected, detectionAnswered := detectDevices(ctx, ex, false, "")
+		// The grant comes from this deployment's DECLARED need (D-HW-1, D-CAP-6); a need the host
+		// cannot satisfy skips that deploy with a warning rather than aborting the other deploys
+		// (D-HW-3).
+		grant, err := hostDeviceGrant(&meta.Need, detected, detectionAnswered)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: %s, skipping quadlet update: %v\n", key, err)
+			continue
+		}
 		// The same D-HW-6 preflight as runConfig: this batch re-emits every deployed unit, so a
 		// GPU unit it writes on podman 6.2.0 would fail at its first start. The batch skips the
 		// deploy with a warning rather than aborting the other deploys.
-		if err := runCDIKeepIDPreflight(ctx, ex, string(updateSel.Engine), detected.GPU, meta.Security.Privileged); err != nil {
+		if err := runCDIKeepIDPreflight(ctx, ex, string(updateSel.Engine), grant.NVIDIA, meta.Security.Privileged); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: %s, skipping quadlet update: %v\n", key, err)
 			continue
 		}
@@ -810,12 +818,8 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 
 		security := meta.Security
 		if !security.Privileged {
-			security.Devices = deploykit.AppendUnique(security.Devices, detected.Devices...)
-			if detected.AMDGPU {
-				security.GroupAdd = appendGroupsForAMDGPU(security.GroupAdd)
-			}
+			security.Devices = deploykit.AppendUnique(security.Devices, grant.Devices...)
 		}
-		envVars = appendAutoDetectedEnv(envVars, detected)
 
 		provisioned, _, provResolutions, isKeyring, perr := resolvePodProvisionSecrets(ctx, ex, &meta, boxName, instance, string(updateSel.Engine), true, nil)
 		if perr != nil {
@@ -858,7 +862,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 
 		qcfg := deploykit.QuadletConfig{
 			BoxName: boxName, Instance: instance, ImageRef: imageRef, Home: meta.Home, Ports: kit.PublishMappings(meta.Endpoint, published),
-			Volumes: volumes, BindMounts: bindMounts, GPU: detected.GPU, BindAddress: rt.BindAddress,
+			Volumes: volumes, BindMounts: bindMounts, GPU: grant.NVIDIA, BindAddress: rt.BindAddress,
 			Tunnel: tunnelCfg, UID: meta.UID, GID: meta.GID, Env: envVars, EnvFile: quadletEnvFile,
 			Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 			Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
@@ -867,7 +871,6 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 		}
 		if quadletEnvFile != "" {
 			qcfg.Env = append([]string{}, globalEnv...)
-			qcfg.Env = appendAutoDetectedEnv(qcfg.Env, detected)
 		}
 
 		writeReq := spec.PodConfigWriteRequest{ContainerPath: qpath}
@@ -1109,29 +1112,11 @@ func buildStartArgs(sel podSelection, imageRef string, uid, gid int, ports []str
 	return argv, err
 }
 
-// appendGroupsForAMDGPU / appendAutoDetectedEnv / appendEnvUnique were ported from
-// charly-core's devices.go; that copy became a dead-code-radical-removal-batch deletion
-// (zero real callers once pod config-setup moved here) — THIS copy is the live one.
-func appendGroupsForAMDGPU(groups []string) []string {
-	for _, g := range groups {
-		if g == "keep-groups" {
-			return groups
-		}
-	}
-	return append(groups, "keep-groups")
-}
-
-func appendAutoDetectedEnv(envVars []string, detected spec.DetectedDevices) []string {
-	if detected.AMDGPU && detected.AMDGFXVersion != "" {
-		envVars = appendEnvUnique(envVars, "HSA_OVERRIDE_GFX_VERSION="+detected.AMDGFXVersion)
-	}
-	if detected.RenderNode != "" {
-		envVars = appendEnvUnique(envVars, "DRINODE="+detected.RenderNode)
-		envVars = appendEnvUnique(envVars, "DRI_NODE="+detected.RenderNode)
-	}
-	return envVars
-}
-
+// appendEnvUnique was ported from charly-core's devices.go; that copy became a
+// dead-code-radical-removal-batch deletion (zero real callers once pod config-setup moved
+// here) — THIS copy is the live one. The GPU auto-env and keep-groups helpers beside it are
+// GONE with the blanket device grant: a declared need grants the vendor CDI device and nothing
+// else (D-HW-1, R1A).
 func appendEnvUnique(envVars []string, kv string) []string {
 	key := strings.SplitN(kv, "=", 2)[0] + "="
 	for _, e := range envVars {

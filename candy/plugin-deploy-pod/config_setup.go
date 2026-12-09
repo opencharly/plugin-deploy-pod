@@ -226,7 +226,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// "pod-config-detect-devices" seam, peer InvokeProvider verb:gpu). The former seam's call
 	// passed NO engine (only NoAutoDetect), so the ensure-cdi leg never fired at config time —
 	// preserved exactly.
-	detected := detectDevices(ctx, ex, c.NoAutoDetect, "")
+	detected, detectionAnswered := detectDevices(ctx, ex, c.NoAutoDetect, "")
 
 	deployBoxName, imageRef, err := resolveDeployRef(ctx, ex, c)
 	if err != nil {
@@ -284,13 +284,22 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	deploykit.MergeDeployOntoMetadata(&meta, dc, c.Box, c.Instance)
 
+	// The grant comes from the stack's DECLARED need (D-HW-1, D-CAP-6), never from detection:
+	// detection only answers whether the host CAN grant a declared need (D-HW-3), and a
+	// deployment with no need is granted nothing (device_grant.go).
+	grant, err := hostDeviceGrant(&meta.Need, detected, detectionAnswered)
+	if err != nil {
+		return err
+	}
+
 	uid, gid := meta.UID, meta.GID
 	ports := kit.PublishMappings(meta.Endpoint, realized)
 	security := meta.Security
 	network := meta.Network
 	// The D-HW-6 preflight runs once the unit's privilege is known and before the unit is
-	// written: a keep-id GPU unit on podman 6.2.0 cannot start (cdi_preflight.go).
-	if err := runCDIKeepIDPreflight(ctx, ex, string(sel.Engine), detected.GPU, security.Privileged); err != nil {
+	// written: a keep-id GPU unit on podman 6.2.0 cannot start (cdi_preflight.go). It is keyed on
+	// the GRANTED NVIDIA device, so a GPU host running a needless deployment is not refused.
+	if err := runCDIKeepIDPreflight(ctx, ex, string(sel.Engine), grant.NVIDIA, security.Privileged); err != nil {
 		return err
 	}
 
@@ -415,13 +424,12 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	quadletEnvFile := prepareQuadletEnv(c, dc, bindMounts)
 
+	// Only the devices the declared need grants. No keep-groups and no DRINODE/HSA auto-env:
+	// the vendor CDI device alone is sufficient on podman (R1A) and a needless deployment gets
+	// none of it (D-HW-1).
 	if !security.Privileged {
-		security.Devices = deploykit.AppendUnique(security.Devices, detected.Devices...)
-		if detected.AMDGPU {
-			security.GroupAdd = appendGroupsForAMDGPU(security.GroupAdd)
-		}
+		security.Devices = deploykit.AppendUnique(security.Devices, grant.Devices...)
 	}
-	envVars = appendAutoDetectedEnv(envVars, detected)
 
 	resolvedNetwork, netErr := kit.ResolveNetwork(network, string(sel.Engine))
 	if netErr != nil {
@@ -501,7 +509,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	qcfg := deploykit.QuadletConfig{
 		BoxName: c.Box, ImageRef: imageRef, Home: meta.Home, Ports: ports, Volumes: volumes,
-		BindMounts: bindMounts, GPU: detected.GPU, BindAddress: rt.BindAddress, Tunnel: tunnelCfg,
+		BindMounts: bindMounts, GPU: grant.NVIDIA, BindAddress: rt.BindAddress, Tunnel: tunnelCfg,
 		UID: uid, GID: gid, Env: envVars, EnvFile: quadletEnvFile, Instance: c.Instance,
 		Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 		Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
@@ -511,7 +519,6 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if quadletEnvFile != "" {
 		qcfg.Env = append([]string{}, globalEnv...)
 		qcfg.Env = append(qcfg.Env, c.Env...)
-		qcfg.Env = appendAutoDetectedEnv(qcfg.Env, detected)
 	}
 
 	saveInput := spec.SaveDeployStateInput{
