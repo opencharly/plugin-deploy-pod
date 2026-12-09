@@ -815,11 +815,19 @@ mount-fill-fixture:
 
 mount-fill-image:
     candy:
+        description: |-
+            Fixture image for the mount-fill bed: the fedora base plus the candy that declares the
+            `data` mount point and its `pull:` row, so the deployment's mount resolves a fill.
         base: docker.io/library/fedora:43
         build: [rpm]
         distro: [fedora]
         candy:
             - mount-fill-fixture
+        plan:
+            - check: the fixture image resolves a bootable fedora userland
+              id: mount-fill-userland
+              context: [build]
+              command: "test -f /etc/os-release"
 
 pod-mount-fill:
     pod:

@@ -129,20 +129,21 @@ var (
 	loadUnifiedForBox = loaderkit.LoadUnifiedViaExecutor
 )
 
-// loadProjectUnified loads the project's unified file the way EVERY reverse-channel project read
-// does: the deploy key resolves the project DIRECTORY through projectConnect, and the unified
-// loader reads that directory (a deploy key is not a path, so the loader cannot take one). The
-// error is returned, never flattened into "the project declares nothing": a reader that treats a
-// failed load as an empty project turns a load fault into an unrelated refusal downstream.
+// loadProjectUnified loads the project's unified file through the SAME two legs every
+// reverse-channel project read uses: projectDirFor resolves the project DIRECTORY from the deploy
+// key, and loadUnifiedForBox reads that directory (a deploy key is not a path, so the loader cannot
+// take one). The error is returned, never flattened into "the project declares nothing": a reader
+// that treats a failed load as an empty project turns a load fault into an unrelated refusal
+// downstream.
 func loadProjectUnified(ctx context.Context, ex *sdk.Executor, box string) (*spec.UnifiedFile, bool, error) {
-	var pre spec.DeployPluginsConnectReply
-	if err := projectConnect(ctx, ex, box, &pre); err != nil {
-		return nil, false, fmt.Errorf("connect the project for %q: %w", box, err)
+	dir, err := projectDirFor(ctx, ex, box)
+	if err != nil {
+		return nil, false, fmt.Errorf("resolve the project dir for %q: %w", box, err)
 	}
-	if pre.Dir == "" {
+	if dir == "" {
 		return nil, false, fmt.Errorf("the project for %q has no directory", box)
 	}
-	return loadUnifiedForBox(ctx, ex, pre.Dir)
+	return loadUnifiedForBox(ctx, ex, dir)
 }
 
 // projectDirFor resolves the project dir through the SAME "deploy-plugins-connect" preamble
