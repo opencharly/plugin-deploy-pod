@@ -841,6 +841,19 @@ pod-mount-fill:
                 type: bind
                 host: /var/tmp/charly-check-mount-fill/root
 
+pod-mount-home:
+    pod:
+        image: mount-fill-image
+        disposable: true
+        # A mount the box does NOT declare (D-VOL-2: any name with its own `path`). Nothing in
+        # the image label covers this name, so the deployment's own map is the only surface that
+        # mounts it — the guest `~/` arm under test, with no second mount at the same path.
+        mount:
+            home-cache:
+                path: ~/.cache/mount-fill
+                type: bind
+                host: /var/tmp/charly-check-mount-fill/home
+
 mount-fill-template:
     local:
         description: |-
@@ -914,6 +927,34 @@ check-pod-mount-fill:
                     grep -q 'mount-fill-payload' "$ROOT/seed.txt" || { echo "the target has unexpected content"; cat "$ROOT/seed.txt"; exit 1; }
                     cat "$ROOT/seed.txt"
                     echo MOUNT-FILL-PRESENT-OK
+            - check: >-
+                GUEST HOME RESOLVED: the mount point authored `~/…` renders at the box user's
+                home (the image's ai.opencharly.home) in the engine unit, never as a relative
+                path, and the engine accepts the rendered mount — `charly start` must succeed
+                where the pre-fix render `~/.cache/mount-fill` is refused by the engine.
+              id: mount-fill-guest-home
+              context: [runtime]
+              timeout: 900s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-FILL-GUEST-HOME-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    ${CHARLY_BIN} box inspect mount-fill-image > .check/mount-fill-inspect.json
+                    home=$(python3 -c 'import json; print(json.load(open(".check/mount-fill-inspect.json"))["home"])')
+                    test -n "$home" || { echo "the fixture image carries no ai.opencharly.home"; exit 1; }
+                    ${CHARLY_BIN} config pod-mount-home > .check/mount-home-config.log 2>&1 || { tail -8 .check/mount-home-config.log; exit 1; }
+                    unit="$HOME/.config/containers/systemd/charly-pod-mount-home.container"
+                    echo "box user's home: $home"
+                    grep -F ":$home/.cache/mount-fill" "$unit" || { echo "the unit does not carry :$home/.cache/mount-fill"; grep -iE '^(Volume|Image)=' "$unit" || true; exit 1; }
+                    if grep -F ':~/' "$unit"; then echo "a relative guest path reached the unit"; exit 1; fi
+                    ${CHARLY_BIN} start pod-mount-home
+                    ${CHARLY_BIN} stop pod-mount-home
+                    ${CHARLY_BIN} deploy del pod-mount-home
+                    echo MOUNT-FILL-GUEST-HOME-OK
             - check: the disposable deploy is removed so the bed leaves nothing running
               id: mount-fill-cleaned-up
               context: [runtime]

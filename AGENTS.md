@@ -56,6 +56,9 @@ Canonical files:
 
 - Edit the `plugin-deploy-pod:` candy entity, the Go source, and
   `schema/pod.cue` **together** — the schema is the served declaration surface.
+- A mount's guest path is expanded at the ONE resolver, `deploykit.ExpandGuestPath`, with the
+  box user's home (the image's `ai.opencharly.home`, D-SCH-7); a target that is not absolute
+  after expansion is refused by name, never rendered to the engine.
 - Pod bakes its install steps into the overlay image HOST-SIDE: keep the plan
   walk OUT of `Invoke` (walking add_candy steps on a host venue would be wrong).
   Pod teardown stays `charly remove` + drop overlay images.

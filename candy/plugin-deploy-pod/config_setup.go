@@ -381,7 +381,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		uf = nil
 		ufOK = false
 	}
-	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance)
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home)
 	if err != nil {
 		return err
 	}

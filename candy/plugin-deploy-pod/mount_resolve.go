@@ -106,6 +106,10 @@ type mountResolveContext struct {
 	DataHome   string
 	RuntimeDir string
 	StateDir   string
+	// Home is the home of the box's user (the image's ai.opencharly.home label, D-SCH-7's
+	// `base_user`): a mount point's guest `~/` path is relative to it. Empty when the image
+	// carries no home; a `~/` guest path then refuses rather than rendering relative.
+	Home string
 	// SELinux is the host's SELinux state (deploykit.HostSELinuxEnabled in production).
 	SELinux bool
 	// PullEnv carries optional seams a fill needs beyond the local file system (a command arm's
@@ -162,6 +166,14 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		}
 		if target == "" {
 			return nil, fmt.Errorf("mount %q: no guest path — set mount.path or declare a candy mount point at that key (D-VOL-2)", key)
+		}
+		// D-SCH-7: a guest path is absolute or `~/`, relative to the home of the box's user. The
+		// one expander (deploykit.ExpandGuestPath) resolves the `~/` form and leaves every other
+		// spelling (bare `~`, a variable — both schema-refused) as written; a relative path that
+		// survives is refused, never rendered to the engine (podman rejects it anyway).
+		target = deploykit.ExpandGuestPath(target, rc.Home)
+		if !strings.HasPrefix(target, "/") {
+			return nil, fmt.Errorf("mount %q: the guest path %q is not absolute after #GuestPath expansion (the `~/` form needs the box user's home, the image's ai.opencharly.home, and a variable is never a guest path); refusing to render it", key, target)
 		}
 		source, e := mountSource(mount, storage, backing)
 		if e != nil {
@@ -295,7 +307,7 @@ func effectiveLeaseMode(lease string) string {
 // resolveDeployMountsForConfig is the production entry: it reads the deployment's project-authored
 // `mount:` map, the box chain's declared mount points (from the caller's already-loaded unified
 // file, so no second project load), and the D-STORE-1 roots, then resolves.
-func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance string) (*deployMounts, error) {
+func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance, home string) (*deployMounts, error) {
 	mounts, err := loadProjectMounts(ctx, ex, box, instance)
 	if err != nil {
 		return nil, fmt.Errorf("resolving the project-declared mount map: %w", err)
@@ -323,6 +335,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 		DeploymentIdentity: deploymentVolumeIdentity(box, instance),
 		Mounts:             mounts,
 		MountPoints:        mountPoints,
+		Home:               home,
 		DataHome:           dataHome,
 		RuntimeDir:         runtimeDir,
 		StateDir:           stateDir,
