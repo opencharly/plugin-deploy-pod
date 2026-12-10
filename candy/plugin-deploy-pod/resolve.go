@@ -140,10 +140,12 @@ func resolvePodStartQuadlet(ctx context.Context, ex *sdk.Executor, box, instance
 }
 
 // podRuntimeImage is the resolved pod image context shared by the start-plan resolver and the F12
-// shell resolver (R3): the runtime-detected devices, the RESOLVED selection (engine + target),
-// the image ref + baked metadata, the per-host deploy config, and the resolved volume backing.
+// shell resolver (R3): the runtime-detected devices, the GRANT their declared need earns, the
+// RESOLVED selection (engine + target), the image ref + baked metadata, the per-host deploy
+// config, and the resolved volume backing.
 type podRuntimeImage struct {
 	detected   spec.DetectedDevices
+	grant      deviceGrant
 	sel        podSelection
 	imageRef   string
 	meta       *spec.BoxMetadata
@@ -176,7 +178,7 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 	// Device detection runs plugin-side (detect_devices.go — the relocated
 	// "pod-config-detect-devices" seam). It receives the RESOLVED engine, so the CDI ensure
 	// leg fires for the engine that will actually launch the container.
-	detected := detectDevices(ctx, ex, noAutoDetect, string(sel.Engine))
+	detected, detectionAnswered := detectDevices(ctx, ex, noAutoDetect, string(sel.Engine))
 
 	var deployVolumes []spec.DeployVolume
 	if dc != nil {
@@ -203,6 +205,12 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 	if dc != nil {
 		deploykit.MergeDeployOntoMetadata(&meta, dc, box, instance)
 	}
+	// The grant comes from the deployment's DECLARED need (D-HW-1, D-CAP-6); detection only
+	// answers whether the host can grant it (D-HW-3).
+	grant, err := hostDeviceGrant(&meta.Need, detected, detectionAnswered)
+	if err != nil {
+		return nil, err
+	}
 
 	cliVolumes := parseVolumeFlagsCLI(volumeFlag, bind)
 	mergedVolumes := mergeVolumeConfigsLocal(deployVolumes, cliVolumes)
@@ -213,7 +221,7 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 	// imageRef came from resolveDeployRefLocal, which already applies the box→image naming rule
 	// (registry → leaf) before the existence check — the ONE place the ref is composed. The
 	// former re-resolve-on-meta.Registry branch was a second naming rule applied after the fact.
-	return &podRuntimeImage{detected: detected, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: volumes, bindMounts: bindMounts}, nil
+	return &podRuntimeImage{detected: detected, grant: grant, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: volumes, bindMounts: bindMounts}, nil
 }
 
 // resolvePodStartDirect resolves the direct-mode (non-unit) start plan: the launch argv the
@@ -241,7 +249,7 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 	if err != nil {
 		return nil, podSelection{}, err
 	}
-	detected, imageRef, meta := img.detected, img.imageRef, img.meta
+	grant, imageRef, meta := img.grant, img.imageRef, img.meta
 	volumes, bindMounts := img.volumes, img.bindMounts
 
 	if dc != nil {
@@ -276,12 +284,8 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 	}
 
 	if !security.Privileged {
-		security.Devices = deploykit.AppendUnique(security.Devices, detected.Devices...)
-		if detected.AMDGPU {
-			security.GroupAdd = appendGroupsForAMDGPU(security.GroupAdd)
-		}
+		security.Devices = deploykit.AppendUnique(security.Devices, grant.Devices...)
 	}
-	envVars = appendAutoDetectedEnv(envVars, detected)
 
 	resolvedNetwork, netErr := kit.ResolveNetwork(network, string(sel.Engine))
 	if netErr != nil {
@@ -322,7 +326,7 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 
 	name := kit.ContainerNameInstance(box, instance)
 	workDir := deploykit.ResolveWorkingDir(volumes, bindMounts, home, box, instance)
-	argv, err := buildStartArgs(sel, imageRef, uid, gid, ports, name, volumes, bindMounts, detected.GPU, rt.BindAddress, envVars, security, entrypoint, workDir, resolvedNetwork)
+	argv, err := buildStartArgs(sel, imageRef, uid, gid, ports, name, volumes, bindMounts, grant.NVIDIA, rt.BindAddress, envVars, security, entrypoint, workDir, resolvedNetwork)
 	if err != nil {
 		return nil, podSelection{}, err
 	}

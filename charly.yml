@@ -963,3 +963,276 @@ check-pod-mount-fill:
               command:
                 in_container: false
                 command: '${CHARLY_BIN} deploy del pod-mount-fill >/dev/null 2>&1 || true; echo MOUNT-FILL-CLEANUP-OK'
+
+# ---------------------------------------------------------------------------
+# THE R10 BED for the NEED-BASED DEVICE GRANT (opencharly/plugin-deploy-pod#133, D-HW-1).
+#
+# WHY THIS BED EXISTS: D-HW-1 grants only on a declared need; detection answers only whether the
+# host CAN grant one, and a deployment with no need is granted nothing. This bed configures
+# disposable pods on the ACTIVE binary — one with no need, one whose candy declares
+# `device: {kvm: {}}`, one whose candy declares that vendor's gpu need, and one inside a pod body
+# carrying an inner pod (the derived device fuse+tun, D-NEST-7) — and reads the units the config
+# path WRITES.
+#
+# THE CANDIES ARE THE NEED's SOURCE: the need label is baked at image build from the resolved
+# stack (box + candies), so each fixture image composes a tiny candy that declares exactly one
+# need. That is the same path a real need takes.
+# ---------------------------------------------------------------------------
+
+need-grant-fixture-kvm:
+    candy:
+        description: |-
+            Fixture candy for the need-grant bed: declares a `kvm` device need, so the image's
+            ai.opencharly.need label carries `device: {kvm: {}}` and only /dev/kvm may be granted.
+        need:
+            device:
+                kvm: {}
+        distro:
+            fedora:
+                package:
+                    - bash
+
+need-grant-fixture-gpu-nvidia:
+    candy:
+        description: |-
+            Fixture candy for the need-grant bed: declares `gpu: {nvidia: {}}`, so the image's
+            ai.opencharly.need label carries the vendor need and the NVIDIA CDI device is the only
+            grant — no raw /dev/dri or /dev/kfd, no keep-groups.
+        need:
+            gpu:
+                nvidia: {}
+        distro:
+            fedora:
+                package:
+                    - bash
+
+need-grant-fixture-gpu-amd:
+    candy:
+        description: |-
+            Fixture candy for the need-grant bed: declares `gpu: {amd: {}}`, so the image's
+            ai.opencharly.need label carries the vendor need and the AMD CDI device is the only
+            grant — no raw /dev/dri or /dev/kfd, no keep-groups.
+        need:
+            gpu:
+                amd: {}
+        distro:
+            fedora:
+                package:
+                    - bash
+
+need-grant-kvm-image:
+    candy:
+        description: |-
+            The fixture image whose stack declares `device: {kvm}`, built locally so the need label is baked by the resolved stack.
+        base: overlay-base
+        candy:
+            - need-grant-fixture-kvm
+
+need-grant-gpu-nvidia-image:
+    candy:
+        description: |-
+            The fixture image whose stack declares an nvidia gpu need, built locally so the need label is baked by the resolved stack.
+        base: overlay-base
+        candy:
+            - need-grant-fixture-gpu-nvidia
+
+need-grant-gpu-amd-image:
+    candy:
+        description: |-
+            The fixture image whose stack declares an amd gpu need, built locally so the need label is baked by the resolved stack.
+        base: overlay-base
+        candy:
+            - need-grant-fixture-gpu-amd
+
+pod-need-grant-none:
+    pod:
+        description: |-
+            The negative grant case: a pod deploy that declares no need, so it must render no AddDevice, no GroupAdd and no GPU auto-env.
+        image: overlay-base
+        disposable: true
+
+pod-need-grant-nested:
+    pod:
+        description: |-
+            A deployment that DECLARES no need of its own; the only host devices it is granted are
+            derived from the node nested inside it (D-NEST-7): the inner pod's declared host row
+            (device fuse+tun) is unioned into this parent's need by tree position.
+        image: overlay-base
+        disposable: true
+        child:
+            pod:
+                description: |-
+                    The inner pod whose declared host row (device fuse+tun) the D-NEST-7 derivation adds to its parent's need.
+                image: overlay-base
+                disposable: true
+
+pod-need-grant-kvm:
+    pod:
+        description: |-
+            A pod deploy declaring `device: {kvm}`: it must be granted exactly /dev/kvm.
+        image: need-grant-kvm-image
+        disposable: true
+
+pod-need-grant-gpu-nvidia:
+    pod:
+        description: |-
+            A pod deploy declaring an nvidia gpu need: it must be granted exactly that vendor's CDI device.
+        image: need-grant-gpu-nvidia-image
+        disposable: true
+
+pod-need-grant-gpu-amd:
+    pod:
+        description: |-
+            A pod deploy declaring an amd gpu need: it must be granted exactly that vendor's CDI device.
+        image: need-grant-gpu-amd-image
+        disposable: true
+
+need-grant-template:
+    local:
+        description: |-
+            Minimal kind:local template for the need-grant bed: composes THIS repo's out-of-tree
+            `plugin-deploy-pod` candy so the host builds the plugin from this worktree's source.
+        candy:
+            - plugin-deploy-pod
+
+check-pod-need-grant:
+    local:
+        description: |-
+            The R10 bed for the grant-only-from-need boundary: it builds the fixture images locally and asserts the emitted unit for each declared-need case and for a deployment whose need is derived from an inner node (D-NEST-7).
+        from: need-grant-template
+        host: local
+        disposable: true
+        lifecycle: test
+        plan:
+            - check: the fixture images are BUILT LOCALLY from this project's recipes, so the
+                  need label each one carries was baked by the resolved stack
+              id: need-grant-fixtures-built
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: NEED-GRANT-FIXTURES-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    for image in overlay-base need-grant-kvm-image need-grant-gpu-nvidia-image need-grant-gpu-amd-image; do
+                      ${CHARLY_BIN} box build "$image" > ".check/need-build-$image.log" 2>&1 || { echo "building $image failed"; tail -20 ".check/need-build-$image.log"; exit 1; }
+                    done
+                    echo NEED-GRANT-FIXTURES-OK
+            - check: a deployment with NO declared need renders NO AddDevice, NO GroupAdd and no
+                  GPU auto-env, and its saved deploy state carries no GPU device or keep-groups —
+                  so no GPU lease is requested for it
+              id: need-grant-none
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: NEED-GRANT-NONE-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ccm="$PWD/.check/need-grant-ccm-none"; xdg="$PWD/.check/need-grant-xdg-none"
+                    rm -rf "$ccm" "$xdg"; mkdir -p "$ccm" "$xdg"
+                    CHARLY_CONFIG_HOME="$ccm" XDG_CONFIG_HOME="$xdg" ${CHARLY_BIN} config pod-need-grant-none > .check/need-grant-none.log 2>&1; rc=$?
+                    grep -Ev '^plugin ' .check/need-grant-none.log | tail -8
+                    echo "charly config rc=$rc"
+                    [ "$rc" = "0" ] || exit 1
+                    unit="$xdg/containers/systemd/charly-pod-need-grant-none.container"
+                    test -f "$unit" || { echo "the config path wrote no unit at $unit"; ls -la "$xdg/containers/systemd" 2>&1 || true; exit 1; }
+                    if grep -q '^AddDevice=' "$unit"; then echo "a needless deployment was granted a device"; cat "$unit"; exit 1; fi
+                    if grep -q '^GroupAdd=' "$unit"; then echo "a needless deployment was granted a group"; cat "$unit"; exit 1; fi
+                    if grep -qE 'HSA_OVERRIDE_GFX_VERSION|DRINODE|DRI_NODE' "$unit"; then echo "a needless deployment got GPU auto-env"; cat "$unit"; exit 1; fi
+                    if grep -qE 'nvidia.com/gpu|amd.com/gpu|keep-groups' "$ccm/charly.yml"; then echo "the saved deploy state carries a GPU grant or keep-groups"; cat "$ccm/charly.yml"; exit 1; fi
+                    cat "$unit"
+                    echo NEED-GRANT-NONE-OK
+            - check: "a deployment that declares NOTHING derives the inner pod's host row (device
+                  fuse+tun) from tree position (D-NEST-7) and is granted exactly those devices"
+              id: need-grant-nested
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: NEED-GRANT-NESTED-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ccm="$PWD/.check/need-grant-ccm-nested"; xdg="$PWD/.check/need-grant-xdg-nested"
+                    rm -rf "$ccm" "$xdg"; mkdir -p "$ccm" "$xdg"
+                    CHARLY_CONFIG_HOME="$ccm" XDG_CONFIG_HOME="$xdg" ${CHARLY_BIN} config pod-need-grant-nested > .check/need-grant-nested.log 2>&1; rc=$?
+                    grep -Ev '^plugin ' .check/need-grant-nested.log | tail -8
+                    echo "charly config rc=$rc"
+                    [ "$rc" = "0" ] || exit 1
+                    unit="$xdg/containers/systemd/charly-pod-need-grant-nested.container"
+                    test -f "$unit" || { echo "the config path wrote no unit at $unit"; ls -la "$xdg/containers/systemd" 2>&1 || true; exit 1; }
+                    count=$(awk '/^AddDevice=/{n++} END{print n+0}' "$unit")
+                    [ "$count" = "2" ] || { echo "want exactly two AddDevice from the nested child's row, got $count"; cat "$unit"; exit 1; }
+                    grep -q '^AddDevice=/dev/fuse$' "$unit" || { echo "the nested child's fuse row was not derived into the parent"; cat "$unit"; exit 1; }
+                    grep -q '^AddDevice=/dev/net/tun$' "$unit" || { echo "the nested child's tun row was not derived into the parent"; cat "$unit"; exit 1; }
+                    if grep -q '^GroupAdd=' "$unit"; then echo "the derived row got keep-groups, which it does not need"; cat "$unit"; exit 1; fi
+                    cat "$unit"
+                    echo NEED-GRANT-NESTED-OK
+            - check: "a declared `device: {kvm}` need grants exactly /dev/kvm and nothing else"
+              id: need-grant-kvm
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: NEED-GRANT-KVM-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ccm="$PWD/.check/need-grant-ccm-kvm"; xdg="$PWD/.check/need-grant-xdg-kvm"
+                    rm -rf "$ccm" "$xdg"; mkdir -p "$ccm" "$xdg"
+                    CHARLY_CONFIG_HOME="$ccm" XDG_CONFIG_HOME="$xdg" ${CHARLY_BIN} config pod-need-grant-kvm > .check/need-grant-kvm.log 2>&1; rc=$?
+                    grep -Ev '^plugin ' .check/need-grant-kvm.log | tail -8
+                    echo "charly config rc=$rc"
+                    [ "$rc" = "0" ] || exit 1
+                    unit="$xdg/containers/systemd/charly-pod-need-grant-kvm.container"
+                    test -f "$unit" || { echo "the config path wrote no unit at $unit"; ls -la "$xdg/containers/systemd" 2>&1 || true; exit 1; }
+                    count=$(awk '/^AddDevice=/{n++} END{print n+0}' "$unit")
+                    [ "$count" = "1" ] || { echo "want exactly one AddDevice, got $count"; cat "$unit"; exit 1; }
+                    grep -q '^AddDevice=/dev/kvm$' "$unit" || { echo "the kvm need did not grant /dev/kvm"; cat "$unit"; exit 1; }
+                    if grep -qE '^AddDevice=/(dev/(dri|kfd|fuse|net/tun|hwrng|vhost))' "$unit"; then echo "a kvm-only need was granted another raw device"; cat "$unit"; exit 1; fi
+                    if grep -q '^GroupAdd=' "$unit"; then echo "a kvm-only need got keep-groups"; cat "$unit"; exit 1; fi
+                    if grep -qE 'HSA_OVERRIDE_GFX_VERSION|DRINODE|DRI_NODE' "$unit"; then echo "a kvm-only need got GPU auto-env"; cat "$unit"; exit 1; fi
+                    cat "$unit"
+                    echo NEED-GRANT-KVM-OK
+            - check: "a declared vendor gpu need grants exactly that vendor's CDI device — no raw render/kfd nodes and no keep-groups"
+              id: need-grant-gpu
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: NEED-GRANT-GPU-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    ran=0
+                    check_vendor() {
+                      v="$1"; cdi="$2"
+                      ccm="$PWD/.check/need-grant-ccm-gpu-$v"; xdg="$PWD/.check/need-grant-xdg-gpu-$v"
+                      rm -rf "$ccm" "$xdg"; mkdir -p "$ccm" "$xdg"
+                      CHARLY_CONFIG_HOME="$ccm" XDG_CONFIG_HOME="$xdg" ${CHARLY_BIN} config "pod-need-grant-gpu-$v" > ".check/need-grant-gpu-$v.log" 2>&1; rc=$?
+                      grep -Ev '^plugin ' ".check/need-grant-gpu-$v.log" | tail -6
+                      echo "charly config ($v) rc=$rc"
+                      [ "$rc" = "0" ] || exit 1
+                      unit="$xdg/containers/systemd/charly-pod-need-grant-gpu-$v.container"
+                      test -f "$unit" || { echo "the config path wrote no unit at $unit"; ls -la "$xdg/containers/systemd" 2>&1 || true; exit 1; }
+                      count=$(awk '/^AddDevice=/{n++} END{print n+0}' "$unit")
+                      [ "$count" = "1" ] || { echo "want exactly one AddDevice for $v, got $count"; cat "$unit"; exit 1; }
+                      grep -q "^AddDevice=$cdi$" "$unit" || { echo "the $v need did not grant $cdi"; cat "$unit"; exit 1; }
+                      if grep -q '^AddDevice=/dev/' "$unit"; then echo "a gpu need was granted a raw device node"; cat "$unit"; exit 1; fi
+                      if grep -q '^GroupAdd=' "$unit"; then echo "a gpu need got keep-groups"; cat "$unit"; exit 1; fi
+                      if grep -qE 'HSA_OVERRIDE_GFX_VERSION|DRINODE|DRI_NODE' "$unit"; then echo "a gpu need got DRINODE/HSA auto-env"; cat "$unit"; exit 1; fi
+                      cat "$unit"
+                    }
+                    if [ -e /dev/nvidiactl ]; then check_vendor nvidia nvidia.com/gpu=all; ran=1; fi
+                    if [ -e /dev/kfd ]; then check_vendor amd amd.com/gpu=all; ran=1; fi
+                    [ "$ran" = "1" ] || { echo "no nvidia/amd GPU on this host, so the gpu fixtures cannot be exercised here"; exit 1; }
+                    echo NEED-GRANT-GPU-OK

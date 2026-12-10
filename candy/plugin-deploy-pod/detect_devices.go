@@ -19,45 +19,48 @@ import (
 // note, matching the original detection semantics). The core gpu_shim.go keeps only the
 // DetectVFIO exception leg (gpu_allocate.go's bedGPUPrereqMissing).
 
-// gpuProbe dispatches one verb:gpu detection action and returns the reply. Never fails: an
-// InvokeProvider error degrades to a zero reply + a loud stderr note (the core hostInvokeOr
-// semantics).
-func gpuProbe(ctx context.Context, ex *sdk.Executor, action string) spec.GpuProbeReply {
+// gpuProbe dispatches one verb:gpu detection action and returns the reply, plus whether the
+// probe ANSWERED. Never fails: an InvokeProvider error degrades to a zero reply + a loud stderr
+// note (the core hostInvokeOr semantics), and the caller treats that as "no can-grant answer"
+// rather than as "the host has nothing".
+func gpuProbe(ctx context.Context, ex *sdk.Executor, action string) (spec.GpuProbeReply, bool) {
 	var reply spec.GpuProbeReply
 	if ex == nil {
 		fmt.Fprintf(os.Stderr, "warning: gpu probe %s: no host reverse channel\n", action)
-		return reply
+		return reply, false
 	}
 	inJSON, err := json.Marshal(spec.GpuProbeInput{Action: action})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: gpu probe %s: %v\n", action, err)
-		return reply
+		return reply, false
 	}
 	resJSON, err := ex.InvokeProvider(ctx, "verb", "gpu", sdk.OpRun, inJSON, nil, sdk.InvokeProviderOpts{})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: gpu probe %s: %v\n", action, err)
-		return reply
+		return reply, false
 	}
 	if len(resJSON) > 0 {
 		if uerr := json.Unmarshal(resJSON, &reply); uerr != nil {
 			fmt.Fprintf(os.Stderr, "warning: gpu probe %s: %v\n", action, uerr)
-			return spec.GpuProbeReply{}
+			return spec.GpuProbeReply{}, false
 		}
 	}
-	return reply
+	return reply, true
 }
 
-// detectDevices probes the host for GPU/device nodes, logs them, and ensures the NVIDIA CDI spec
-// when a GPU is present and the engine's GPUArgStyle is "cdi" (podman) — the relocated body of the
-// deleted hostBuildPodConfigDetectDevices seam. noAutoDetect skips detection (and therefore the CDI
-// ensure, which only fires on a detected GPU); a CDI engine alongside a detection triggers the
-// ensure-cdi probe (the pod lifecycle's resolvePodRuntimeImage step bundles it into the SAME
-// call, R3 — the former seam's exact sequencing).
-func detectDevices(ctx context.Context, ex *sdk.Executor, noAutoDetect bool, engine string) spec.DetectedDevices {
+// detectDevices probes the host for GPU/device nodes and logs them. It returns the detection
+// reply AND whether it answered: false when --no-auto-detect skipped the probe or the probe
+// failed, which the grant reads as "no can-grant answer" instead of "the host has no device"
+// (D-HW-1: detection only answers whether the host CAN grant a declared need). A detected GPU
+// on a CDI engine also runs the ensure-cdi probe (the pod lifecycle's resolvePodRuntimeImage
+// step runs it in the SAME call).
+func detectDevices(ctx context.Context, ex *sdk.Executor, noAutoDetect bool, engine string) (spec.DetectedDevices, bool) {
 	var detected spec.DetectedDevices
+	answered := false
 	if !noAutoDetect {
-		reply := gpuProbe(ctx, ex, "detect-host-devices")
-		if reply.HostDevices != nil {
+		reply, ok := gpuProbe(ctx, ex, "detect-host-devices")
+		answered = ok
+		if ok && reply.HostDevices != nil {
 			detected = *reply.HostDevices
 		}
 		logDetectedDevices(detected)
@@ -65,7 +68,7 @@ func detectDevices(ctx context.Context, ex *sdk.Executor, noAutoDetect bool, eng
 	if detected.GPU && engineUsesCDI(engine) {
 		gpuProbe(ctx, ex, "ensure-cdi")
 	}
-	return detected
+	return detected, answered
 }
 
 // logDetectedDevices prints detected devices to stderr — relocated verbatim from
