@@ -943,7 +943,7 @@ check-pod-mount-fill:
                 command: |
                     set -eu
                     mkdir -p .check
-                    ${CHARLY_BIN} box inspect mount-fill-image > .check/mount-fill-inspect.json 2>/dev/null
+                    ${CHARLY_BIN} box inspect mount-fill-image > .check/mount-fill-inspect.json
                     home=$(python3 -c 'import json; print(json.load(open(".check/mount-fill-inspect.json"))["home"])')
                     test -n "$home" || { echo "the fixture image carries no ai.opencharly.home"; exit 1; }
                     ${CHARLY_BIN} config pod-mount-home > .check/mount-home-config.log 2>&1 || { tail -8 .check/mount-home-config.log; exit 1; }
@@ -953,7 +953,7 @@ check-pod-mount-fill:
                     if grep -F ':~/' "$unit"; then echo "a relative guest path reached the unit"; exit 1; fi
                     ${CHARLY_BIN} start pod-mount-home
                     ${CHARLY_BIN} stop pod-mount-home
-                    ${CHARLY_BIN} deploy del pod-mount-home >/dev/null 2>&1 || true
+                    ${CHARLY_BIN} deploy del pod-mount-home
                     echo MOUNT-FILL-GUEST-HOME-OK
             - check: the disposable deploy is removed so the bed leaves nothing running
               id: mount-fill-cleaned-up
