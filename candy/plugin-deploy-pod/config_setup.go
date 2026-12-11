@@ -513,7 +513,11 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	charlyBin := resolveHostCharlyBin(c.HostEnvJSON)
 	// The unit's encrypted-mount ExecStartPre runs charly under the systemd user manager, so it
 	// carries what `charly config mount` resolves, as THIS deploy resolves it.
-	charlyEnv, err := deploykit.UnitCharlyEnv(ctx, rt.EncryptedStoragePath)
+	projectDir, err := projectDirFor(ctx, ex, c.Box)
+	if err != nil {
+		return fmt.Errorf("resolve the project dir for %q: %w", c.Box, err)
+	}
+	charlyEnv, err := deploykit.UnitCharlyEnv(ctx, rt.EncryptedStoragePath, projectDir)
 	if err != nil {
 		return fmt.Errorf("the %s unit's charly environment: %w", c.Box, err)
 	}
@@ -553,13 +557,15 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		podName = kit.PodNameInstance(c.Box, c.Instance)
 	}
 
+	encryptedDirs := append(deploykit.EncryptedBindDirs(bindMounts), mounts.encryptedDirs...)
+
 	qcfg := deploykit.QuadletConfig{
 		BoxName: c.Box, ImageRef: imageRef, Home: meta.Home, Ports: ports, Volumes: volumes,
 		BindMounts: bindMounts, GPU: grant.NVIDIA, BindAddress: rt.BindAddress, Tunnel: tunnelCfg,
 		UID: uid, GID: gid, Env: envVars, EnvFile: quadletEnvFile, Instance: c.Instance,
 		Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 		Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
-		EncryptedMounts: deploykit.HasEncryptedBindMounts(bindMounts), KeyringBackend: isKeyring,
+		EncryptedDirs: encryptedDirs, KeyringBackend: isKeyring,
 		PodName: podName, Sidecar: resolvedSidecars,
 	}
 	if quadletEnvFile != "" {
@@ -657,12 +663,12 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		}
 	}
 
-	if deploykit.HasEncryptedBindMounts(bindMounts) {
+	if len(encryptedDirs) > 0 {
 		// Config-setup drives verb:enc DIRECTLY via InvokeProvider — the SAME plan-builders
 		// (resolvePodEncEnsurePlan/resolvePodEncUnmountPlan) + InvokeProvider(verb:enc) the
 		// START/STOP lifecycle path in resolve.go already uses (the retired pod-config-enc-mounts
 		// seam's byte-exact parity: ensure with autoGen, then unmount unless KeepMounted).
-		ensureJSON, encErr := resolvePodEncEnsurePlan(ctx, ex, dc, c.Box, c.Instance, autoGen)
+		ensureJSON, encErr := resolvePodEncEnsurePlan(ctx, ex, c.Box, c.Instance, autoGen)
 		if encErr != nil {
 			return fmt.Errorf("setting up encrypted volumes: %w", encErr)
 		}
@@ -672,7 +678,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 			}
 		}
 		if !c.KeepMounted {
-			unmountJSON, unErr := resolvePodEncUnmountPlan(dc, c.Box, c.Instance)
+			unmountJSON, unErr := resolvePodEncUnmountPlan(ctx, ex, c.Box, c.Instance)
 			if unErr != nil {
 				return fmt.Errorf("unmounting encrypted volumes: %w", unErr)
 			}

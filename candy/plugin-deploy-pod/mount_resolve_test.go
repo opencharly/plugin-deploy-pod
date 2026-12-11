@@ -240,13 +240,22 @@ func TestResolveDeployMounts_PullRefusedOnNamed(t *testing.T) {
 	}
 }
 
-// TestResolveDeployMounts_EncryptedRefused proves an encrypted-backed mount (whose cipher the new
-// surface does not mount yet) is refused rather than rendered as an unmounted plaintext dir.
-func TestResolveDeployMounts_EncryptedRefused(t *testing.T) {
+// TestResolveDeployMounts_EncryptedRendersPlainDir proves an encrypted-backed mount renders its
+// plaintext directory under the runtime root, creates nothing there (the cipher mount does), and
+// is reported so the unit mounts the cipher before start.
+func TestResolveDeployMounts_EncryptedRendersPlainDir(t *testing.T) {
 	f := newMountResolveFixture(t)
-	_, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"s": {Path: "/s", Type: "encrypted"}}, nil, false))
-	if err == nil {
-		t.Fatal("encrypted mount resolved with no error, want a refusal")
+	rc := f.ctx(map[string]spec.Mount{"s": {Path: "/s", Type: "encrypted"}}, nil, false)
+	got, err := resolveDeployMounts(context.Background(), rc)
+	if err != nil {
+		t.Fatalf("resolveDeployMounts: %v", err)
+	}
+	defer got.release()
+	if len(got.encryptedDirs) != 1 || !strings.HasPrefix(got.encryptedDirs[0], rc.RuntimeDir) {
+		t.Errorf("encryptedDirs = %q, want the one plaintext dir under %s", got.encryptedDirs, rc.RuntimeDir)
+	}
+	if len(got.args) != 1 || !strings.HasPrefix(got.args[0], rc.RuntimeDir) || !strings.Contains(got.args[0], ":/s") {
+		t.Errorf("args = %q, want the plaintext dir under %s at /s", got.args, rc.RuntimeDir)
 	}
 }
 
@@ -257,18 +266,6 @@ func TestResolveDeployMounts_UnknownBackingRefused(t *testing.T) {
 	_, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"x": {Path: "/x", Type: "nope"}}, nil, false))
 	if err == nil {
 		t.Fatal("unknown backing resolved, want an error")
-	}
-}
-
-func TestDeploymentVolumeIdentity(t *testing.T) {
-	for _, tc := range []struct{ box, instance, want string }{
-		{"app", "", "app"},
-		{"app", "inst", "app.inst"},
-		{"charly.check-docs", "", "charly.check-docs"},
-	} {
-		if got := deploymentVolumeIdentity(tc.box, tc.instance); got != tc.want {
-			t.Errorf("deploymentVolumeIdentity(%q,%q)=%q want %q", tc.box, tc.instance, got, tc.want)
-		}
 	}
 }
 
@@ -406,7 +403,7 @@ func TestBoxMountPoints_ReadsAReferencedCandy(t *testing.T) {
 // feeds the project mount map (stubbed), the box chain's mount points (a real unified file) and the
 // D-STORE-1 roots into the resolver. Three host-independent facts prove the wiring:
 //   - the rendered source is the D-VOL-3 data dir of the deployment's own identity
-//     (`<dataHome>/volume/outer--data`), so deploymentVolumeIdentity and the real roots are used;
+//     (`<dataHome>/volume/outer--data`), so deploykit.DeploymentVolumeIdentity and the real roots are used;
 //   - the box mount point's `exclusive` lease is taken, so a SECOND resolve contends and is refused
 //     with the SDK's named conflict (a default `shared` lease would never contend);
 //   - the box mount point's `pull:` fills the volume, so the mount-point rows reach the resolver.

@@ -273,6 +273,7 @@ func TestPodStartCommand_UnitRunModesUseSystemctl(t *testing.T) {
 // plan through the real resolver (a unit file present for the deploy) and proves it is started
 // by systemctl — never by exec'ing the (empty) launch argv.
 func TestResolvePodStartSystemdUnit_StartsViaSystemctl(t *testing.T) {
+	stubEncDeployConfig(t, nil, nil)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))

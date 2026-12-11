@@ -91,7 +91,7 @@ func resolvePodStartSystemdUnit(ctx context.Context, ex *sdk.Executor, box, inst
 		ContainerName: kit.ContainerNameInstance(box, instance),
 		EngineBin:     sel.binary(),
 	}
-	encJSON, err := resolvePodEncEnsurePlan(ctx, ex, dc, box, instance, false)
+	encJSON, err := resolvePodEncEnsurePlan(ctx, ex, box, instance, false)
 	if err != nil {
 		return nil, podSelection{}, err
 	}
@@ -129,7 +129,7 @@ func resolvePodStartQuadlet(ctx context.Context, ex *sdk.Executor, box, instance
 	}
 	// Encrypted-volume mounts are skipped in direct-deploy mode (those require systemd-run --scope).
 	if !directDeploy {
-		encJSON, err := resolvePodEncEnsurePlan(ctx, ex, dc, box, instance, false)
+		encJSON, err := resolvePodEncEnsurePlan(ctx, ex, box, instance, false)
 		if err != nil {
 			return nil, podSelection{}, err
 		}
@@ -263,7 +263,7 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 	network := meta.Network
 	entrypoint := kit.ResolveEntrypointFromMeta(meta)
 
-	encJSON, err := resolvePodEncEnsurePlan(ctx, ex, dc, box, instance, false)
+	encJSON, err := resolvePodEncEnsurePlan(ctx, ex, box, instance, false)
 	if err != nil {
 		return nil, podSelection{}, err
 	}
@@ -369,7 +369,7 @@ func resolvePodStopPlan(ctx context.Context, ex *sdk.Executor, box, instance str
 		plan.Mode = "direct"
 	}
 	if unmount {
-		encJSON, err := resolvePodEncUnmountPlan(dc, box, instance)
+		encJSON, err := resolvePodEncUnmountPlan(ctx, ex, box, instance)
 		if err != nil {
 			return nil, err
 		}
