@@ -260,8 +260,6 @@ func TestResolveDeployMounts_EncryptedRendersPlainDir(t *testing.T) {
 	}
 }
 
-// TestResolveDeployMounts_UnknownBackingRefused proves the backing word is validated by the one
-// D-VOL-3 mapping.
 // TestResolveDeployMounts_RenderOnly proves the regeneration mode: the unit text (the rendered
 // values and the encrypted directories) is the same as a start's, while no lease is taken (an
 // exclusive holder elsewhere does not refuse it), no fill starts and no bind source is created.
@@ -334,6 +332,8 @@ func TestWithoutRendered(t *testing.T) {
 	}
 }
 
+// TestResolveDeployMounts_UnknownBackingRefused proves the backing word is validated by the one
+// D-VOL-3 mapping.
 func TestResolveDeployMounts_UnknownBackingRefused(t *testing.T) {
 	f := newMountResolveFixture(t)
 	_, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"x": {Path: "/x", Type: "nope"}}, nil, false))
