@@ -12,21 +12,15 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
-// enc_tunnel_resolve.go — the pod START/STOP plan resolvers' enc-ensure/enc-unmount/tunnel legs,
-// relocated from charly/pod_lifecycle_resolve.go (wave γ, extending the ALREADY-LIVE InvokeProvider
-// pattern lifecycle.go proves for the enc/tunnel EXECUTION legs — resolve.go's callers already do
-// `exec.InvokeProvider(ctx, "verb", "enc"/"tunnel", …)` with the plan THIS file now builds locally
-// instead of fetching it from three narrow core seams).
-//
-// The former "pod-config-enc-ensure-plan" / "pod-config-enc-unmount-plan" /
-// "pod-config-container-tunnel" HostBuild seams are RETIRED here — every caller in resolve.go now
-// builds its own plan via deploykit.EncPlanForConfig over the merged deploy tree (loadEncDeployConfig),
-// never the bare deploykit.LoadDeployConfig()/LoadDeployConfigForRead() a plugin cannot safely reach
-// (the DeployStateHost placement-dependency class). The credential touch (enc-ensure's passphrase resolution) dispatches
-// verb:credential via the SHARED deploykit.CredentialAccessViaExecutor helper (R3 — the ONE
-// verb:credential-backed CredentialAccess every deploy-time plugin uses; #55 K4 extracted it from
-// this package's former local pluginCredentialAccess copy). The 3 other pre-existing per-candy
-// copies migrate onto it via task #86.
+// enc_tunnel_resolve.go — the pod START/STOP plan resolvers' enc-ensure/enc-unmount/tunnel legs.
+// Each caller in resolve.go builds its own plan via deploykit.EncPlanForConfig over the merged
+// deploy tree (loadEncDeployConfig), never the bare deploykit.LoadDeployConfig()/
+// LoadDeployConfigForRead() a plugin cannot safely reach (the DeployStateHost
+// placement-dependency class), and dispatches the enc/tunnel EXECUTION legs with
+// `exec.InvokeProvider(ctx, "verb", "enc"/"tunnel", …)`. The credential touch (enc-ensure's
+// passphrase resolution) dispatches verb:credential via the shared
+// deploykit.CredentialAccessViaExecutor helper, the one verb:credential-backed CredentialAccess
+// every deploy-time plugin uses.
 
 // loadEncDeployConfig is the encrypted-volume plan's read: the merged project and per-host deploy
 // tree, because a deployment's `mount:` map is authored in the project and the per-host record
