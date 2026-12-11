@@ -44,23 +44,15 @@ import (
 	"github.com/opencharly/spec/storeroot"
 )
 
-// deploymentVolumeIdentity is the D-NEST-4 dotted identity a deployment's implicit volume nodes
-// are realized under: the box's dotted path plus its instance as one further segment. The deploy
-// key's "/" instance separator is a display alias, not a path segment, and a volume name may not
-// carry it (D-VOL-3), so it is joined with the path's own "." here.
-func deploymentVolumeIdentity(box, instance string) string {
-	if instance == "" {
-		return box
-	}
-	return box + "." + instance
-}
-
 // deployMounts is a deployment's `mount:` map resolved: the rendered engine mount values, the
 // writer leases it holds, and the fills it awaits before the container starts.
 type deployMounts struct {
 	args   []string
 	leases []*deploykit.VolumeWriterLease
 	pulls  []*deploykit.VolumePullRun
+	// encryptedDirs are the plaintext directories of the encrypted-backed mounts, whose cipher
+	// the unit mounts before start.
+	encryptedDirs []string
 }
 
 // release drops every held lease. A nil/empty deployMounts is safe.
@@ -93,7 +85,7 @@ func (d *deployMounts) waitPulls(ctx context.Context) error {
 // point the roots at a temp dir and control the host SELinux fact, instead of driving the
 // operator's real store.
 type mountResolveContext struct {
-	// DeploymentIdentity is the dotted deployment identity (see deploymentVolumeIdentity).
+	// DeploymentIdentity is the dotted deployment identity (deploykit.DeploymentVolumeIdentity).
 	DeploymentIdentity string
 	// Mounts is the deployment's authored `mount:` map.
 	Mounts map[string]spec.Mount
@@ -153,12 +145,9 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		if backing == "" {
 			backing = deploykit.VolumeBackingNamed
 		}
-		// An encrypted-backed mount needs the gocryptfs cipher mounted at its plaintext dir, which
-		// the plugin establishes only for the flag/overlay volume path. Refuse rather than mount an
-		// unmounted plaintext directory.
-		if backing == deploykit.VolumeBackingEncrypted {
-			return nil, fmt.Errorf("mount %q: an encrypted-backed mount is not wired into the gocryptfs cipher mount (which drives only the flag/overlay volume path), so it would mount an unmounted plaintext dir; refusing", key)
-		}
+		// An encrypted-backed mount renders its plaintext directory; the gocryptfs cipher is
+		// mounted there by the encrypted-volume plan (enc_tunnel_resolve.go) before the
+		// container starts, and by the unit's ExecStartPre at boot.
 		target := string(mount.Path)
 		if target == "" {
 			target = string(mp.Path)
@@ -177,6 +166,9 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		source, e := mountSource(mount, storage, backing)
 		if e != nil {
 			return nil, fmt.Errorf("mount %q: %w", key, e)
+		}
+		if backing == deploykit.VolumeBackingEncrypted {
+			out.encryptedDirs = append(out.encryptedDirs, source)
 		}
 		if backing == deploykit.VolumeBackingBind {
 			// A bind source is a host directory the engine mounts; ensure it exists so a mount
@@ -333,7 +325,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 		return nil, fmt.Errorf("resolve the state root: %w", err)
 	}
 	return resolveDeployMounts(ctx, mountResolveContext{
-		DeploymentIdentity: deploymentVolumeIdentity(box, instance),
+		DeploymentIdentity: deploykit.DeploymentVolumeIdentity(box, instance),
 		Mounts:             mounts,
 		MountPoints:        mountPoints,
 		Home:               home,

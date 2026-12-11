@@ -3,20 +3,21 @@ package deploypod
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/spec/spec"
 )
 
 // enc_tunnel_resolve_test.go — unit coverage for the wave γ port of
 // charly/pod_lifecycle_resolve.go's resolvePodEncEnsure/resolvePodEncUnmount/resolvePodTunnel.
-// dc is a plain parameter now (the caller loads it once via loadDeploy — the EXISTING
-// "pod-config-load-deploy" seam), so these functions are directly unit-testable with a
-// Go-constructed *deploykit.DeployConfig, no fake executor needed for the no-executor-touching
-// paths (resolvePodEncUnmountPlan, resolvePodTunnelPlan). resolvePodEncEnsurePlan's
+// The enc plan resolvers read through the package var loadEncDeployConfig, which these tests swap
+// for a Go-constructed *deploykit.DeployConfig, so no fake executor is needed for the
+// no-executor-touching paths (resolvePodEncUnmountPlan, resolvePodTunnelPlan). resolvePodEncEnsurePlan's
 // credential-touching path is exercised only via its fast-path short-circuit here (same shape as
 // candy/plugin-pod/enc_cmd_test.go's TestPluginEncMount_ShortCircuit_AllMounted) — the
 // passphrase-resolution branch needs a live reverse channel, proven only by a real R10 bed run.
@@ -35,8 +36,51 @@ func testTunnelDeployConfig(dir string) *deploykit.DeployConfig {
 	}
 }
 
+// stubEncDeployConfig replaces the merged-tree read for the duration of a test.
+func stubEncDeployConfig(t *testing.T, dc *deploykit.DeployConfig, loadErr error) {
+	t.Helper()
+	orig := loadEncDeployConfig
+	t.Cleanup(func() { loadEncDeployConfig = orig })
+	loadEncDeployConfig = func(context.Context, *sdk.Executor, string, string) (*deploykit.DeployConfig, error) {
+		return dc, loadErr
+	}
+}
+
+// A failed read is an error, never "nothing is encrypted": the container would otherwise start on
+// an unmounted plaintext directory.
+func TestResolvePodEncPlans_LoadErrorIsReturned(t *testing.T) {
+	stubEncDeployConfig(t, nil, errors.New("project does not load"))
+	if _, err := resolvePodEncEnsurePlan(context.Background(), nil, "testimg", "", false); err == nil {
+		t.Error("ensure plan: want the load error, got nil")
+	}
+	if _, err := resolvePodEncUnmountPlan(context.Background(), nil, "testimg", ""); err == nil {
+		t.Error("unmount plan: want the load error, got nil")
+	}
+}
+
+// A project-authored encrypted `mount:` entry is part of the plan.
+func TestResolvePodEncUnmountPlan_CoversEncryptedMounts(t *testing.T) {
+	t.Setenv("CHARLY_DATA_HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	stubEncDeployConfig(t, &deploykit.DeployConfig{Deploy: map[string]deploykit.DeployNode{
+		"testimg": {Image: "testimg", Mount: map[string]spec.Mount{"secret": {Type: "encrypted", Path: "/secret"}}},
+	}}, nil)
+	body, err := resolvePodEncUnmountPlan(context.Background(), nil, "testimg", "")
+	if err != nil {
+		t.Fatalf("resolvePodEncUnmountPlan() error: %v", err)
+	}
+	var in spec.EncExecInput
+	if uerr := json.Unmarshal(body, &in); uerr != nil {
+		t.Fatalf("decode plan: %v", uerr)
+	}
+	if len(in.Volumes) != 1 {
+		t.Fatalf("Volumes = %+v, want the one encrypted mount", in.Volumes)
+	}
+}
+
 func TestResolvePodEncUnmountPlan_NilConfigReturnsNil(t *testing.T) {
-	body, err := resolvePodEncUnmountPlan(nil, "testimg", "")
+	stubEncDeployConfig(t, nil, nil)
+	body, err := resolvePodEncUnmountPlan(context.Background(), nil, "testimg", "")
 	if err != nil {
 		t.Fatalf("resolvePodEncUnmountPlan() error: %v", err)
 	}
@@ -47,7 +91,8 @@ func TestResolvePodEncUnmountPlan_NilConfigReturnsNil(t *testing.T) {
 
 func TestResolvePodEncUnmountPlan_NoMatchingEntryReturnsNil(t *testing.T) {
 	dc := &deploykit.DeployConfig{Deploy: map[string]deploykit.DeployNode{}}
-	body, err := resolvePodEncUnmountPlan(dc, "nonexistent-box", "")
+	stubEncDeployConfig(t, dc, nil)
+	body, err := resolvePodEncUnmountPlan(context.Background(), nil, "nonexistent-box", "")
 	if err != nil {
 		t.Fatalf("resolvePodEncUnmountPlan() error: %v", err)
 	}
@@ -61,8 +106,8 @@ func TestResolvePodEncUnmountPlan_BuildsPlanForConfiguredVolumes(t *testing.T) {
 	defer func() { deploykit.IsEncryptedMounted = origMounted }()
 	deploykit.IsEncryptedMounted = func(string) bool { return true }
 
-	dc := testTunnelDeployConfig(t.TempDir())
-	body, err := resolvePodEncUnmountPlan(dc, "testimg", "")
+	stubEncDeployConfig(t, testTunnelDeployConfig(t.TempDir()), nil)
+	body, err := resolvePodEncUnmountPlan(context.Background(), nil, "testimg", "")
 	if err != nil {
 		t.Fatalf("resolvePodEncUnmountPlan() error: %v", err)
 	}
@@ -112,8 +157,9 @@ func TestResolvePodEncEnsurePlan_ShortCircuit_AllMounted(t *testing.T) {
 		}
 	}
 
+	stubEncDeployConfig(t, dc, nil)
 	ctx := context.Background()
-	body, err := resolvePodEncEnsurePlan(ctx, nil, dc, "testimg", "", false)
+	body, err := resolvePodEncEnsurePlan(ctx, nil, "testimg", "", false)
 	if err != nil {
 		t.Fatalf("resolvePodEncEnsurePlan() error: %v (short-circuit should have skipped passphrase resolution entirely)", err)
 	}
@@ -127,7 +173,8 @@ func TestResolvePodEncEnsurePlan_ShortCircuit_AllMounted(t *testing.T) {
 func TestResolvePodEncEnsurePlan_NoVolumesConfiguredReturnsNil(t *testing.T) {
 	dc := &deploykit.DeployConfig{Deploy: map[string]deploykit.DeployNode{}}
 	ctx := context.Background()
-	body, err := resolvePodEncEnsurePlan(ctx, nil, dc, "nonexistent-box", "", false)
+	stubEncDeployConfig(t, dc, nil)
+	body, err := resolvePodEncEnsurePlan(ctx, nil, "nonexistent-box", "", false)
 	if err != nil {
 		t.Fatalf("resolvePodEncEnsurePlan() error: %v", err)
 	}

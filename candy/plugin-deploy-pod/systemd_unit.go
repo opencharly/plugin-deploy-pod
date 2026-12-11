@@ -37,7 +37,7 @@ func writeSystemdUnitConfig(rt *kit.ResolvedRuntime, sel podSelection, qcfg depl
 	if len(sidecars) > 0 {
 		fmt.Fprintf(os.Stderr, "Warning: sidecars are not supported in systemd-unit mode (skipping); use run_mode=quadlet for sidecar deploys.\n")
 	}
-	if deploykit.HasEncryptedBindMounts(bindMounts) {
+	if len(qcfg.EncryptedDirs) > 0 {
 		fmt.Fprintf(os.Stderr, "Warning: encrypted bind mounts are mounted by `charly start` in systemd-unit mode; no boot-time ExecStartPre mount is emitted (use run_mode=quadlet for that).\n")
 	}
 

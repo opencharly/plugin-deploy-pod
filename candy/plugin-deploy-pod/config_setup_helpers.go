@@ -535,7 +535,7 @@ func runConfigDirect(rt *kit.ResolvedRuntime, sel podSelection, qcfg deploykit.Q
 	if tunnelCfg != nil && tunnelCfg.Provider == "cloudflare" {
 		fmt.Fprintf(os.Stderr, "Warning: cloudflare tunnel companion service requires systemd; tunnel will not be started in direct mode.\n")
 	}
-	if deploykit.HasEncryptedBindMounts(bindMounts) {
+	if len(qcfg.EncryptedDirs) > 0 {
 		fmt.Fprintf(os.Stderr, "Warning: encrypted bind mounts require systemd-run; encrypted volumes will not be initialized in direct mode.\n")
 	}
 	if rootfulUnsupported(sel.Target, rt.RunMode) {
@@ -576,10 +576,6 @@ func runConfigDirect(rt *kit.ResolvedRuntime, sel podSelection, qcfg deploykit.Q
 	return nil
 }
 
-// hasEncryptedBindMounts DELETED (Cutover B unit 2) — a duplicate of the now-shared
-// deploykit.HasEncryptedBindMounts (sdk/deploykit/enc_probe.go); every call site repoints there.
-
-// workspaceBindHost mirrors charly-core volumes.go's function of the same name.
 func workspaceBindHost(bindMounts []deploykit.ResolvedBindMount) string {
 	for _, bm := range bindMounts {
 		if bm.Name == "workspace" {
@@ -866,7 +862,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			Tunnel: tunnelCfg, UID: meta.UID, GID: meta.GID, Env: envVars, EnvFile: quadletEnvFile,
 			Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 			Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
-			EncryptedMounts: deploykit.HasEncryptedBindMounts(bindMounts), KeyringBackend: isKeyring,
+			EncryptedDirs: deploykit.EncryptedBindDirs(bindMounts), KeyringBackend: isKeyring,
 			PodName: podName, Sidecar: resolvedSidecars,
 		}
 		if quadletEnvFile != "" {
