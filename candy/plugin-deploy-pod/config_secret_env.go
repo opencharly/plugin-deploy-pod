@@ -127,21 +127,29 @@ func ensureBoxChainSecrets(raw map[string]json.RawMessage, chain []string, cred 
 //
 // Preferring Image made a registry deploy's chain EMPTY instead of falling back to its box --
 // invisible in a box-based bed, which is why it needed its own test rather than a bed.
+//
+// The node is the per-host record's, or the project's when no record names an image yet: the
+// first `charly config` of a project-authored deployment has no per-host entry.
 func deployBoxBase(uf *spec.UnifiedFile, dc *spec.DeployConfig, box, instance string) string {
 	if _, isBox := spec.BoxConfigFrom(uf.Box, box); isBox {
 		return box
 	}
-	if dc == nil {
-		return box
+	image := deployImage(dc, box, instance)
+	if image == "" {
+		image = deployImage(deploykit.ProjectDeployConfig(uf), box, instance)
 	}
-	node, found := dc.Deploy[spec.DeployKey(box, instance)]
-	if !found || node.Image == "" {
-		return box
-	}
-	if name, ok := boxNameFromImageRef(uf, node.Image); ok {
+	if name, ok := boxNameFromImageRef(uf, image); ok {
 		return name
 	}
 	return box
+}
+
+// deployImage is the image ref one deploy config's node names for a deploy, or "".
+func deployImage(dc *spec.DeployConfig, box, instance string) string {
+	if dc == nil {
+		return ""
+	}
+	return dc.Deploy[spec.DeployKey(box, instance)].Image
 }
 
 // boxNameFromImageRef maps a persisted image ref back to the BOX it was configured from. The

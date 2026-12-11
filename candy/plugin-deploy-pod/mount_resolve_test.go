@@ -359,7 +359,10 @@ func TestBoxMountPoints_OutermostWins(t *testing.T) {
 	uf.Candy["outer-candy"] = outerBody
 	uf.Candy["base-candy"] = baseBody
 
-	got := boxMountPoints(uf, "outer")
+	got, err := boxMountPoints(uf, "outer")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if got["shared"].Lease != deploykit.VolumeLeaseExclusive {
 		t.Errorf("shared lease = %q, want the outermost box's exclusive", got["shared"].Lease)
 	}
@@ -369,8 +372,33 @@ func TestBoxMountPoints_OutermostWins(t *testing.T) {
 	if got["only-base"].Path != "/ob" {
 		t.Errorf("only-base = %v, want the base box's mount point", got["only-base"])
 	}
-	if len(boxMountPoints(uf, "absent")) != 0 {
+	if absent, err := boxMountPoints(uf, "absent"); err != nil || len(absent) != 0 {
 		t.Error("boxMountPoints(absent) should be empty")
+	}
+}
+
+// A candy the project discovers or imports is a directory reference, not an inline body: its mount
+// points are read from its manifest.
+func TestBoxMountPoints_ReadsAReferencedCandy(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "candy", "probe")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "probe:\n  candy:\n    mount:\n      data:\n        path: /data\n"
+	if err := os.WriteFile(filepath.Join(dir, spec.UnifiedFileName), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	uf := &spec.UnifiedFile{RootDir: root, Candy: map[string]json.RawMessage{
+		"probe": json.RawMessage(`{"from":"candy/probe"}`),
+	}}
+	uf.SetBox("outer", spec.BoxConfig{Candy: []string{"probe"}})
+	got, err := boxMountPoints(uf, "outer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["data"].Path != "/data" {
+		t.Errorf("mount points = %v, want data at /data from the candy's manifest", got)
 	}
 }
 

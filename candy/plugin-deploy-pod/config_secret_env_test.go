@@ -131,6 +131,26 @@ func TestDeployBoxBasePrefersTheDeploysBoxOverItsImage(t *testing.T) {
 	}
 }
 
+// A deployment's first `charly config` has no per-host record: the project's node names the image.
+func TestDeployBoxBaseReadsTheProjectNodeBeforeTheFirstRecord(t *testing.T) {
+	uf := &spec.UnifiedFile{
+		Box:    spec.BoxMap{"image-box": json.RawMessage(`{"candy":["svc"]}`)},
+		Deploy: map[string]spec.DeployNode{"pod-x": {Image: "image-box"}},
+	}
+	if got := deployBoxBase(uf, nil, "pod-x", ""); got != "image-box" {
+		t.Errorf("no per-host config: got %q, want the project node's box", got)
+	}
+	empty := &spec.DeployConfig{Deploy: map[string]spec.DeployNode{}}
+	if got := deployBoxBase(uf, empty, "pod-x", ""); got != "image-box" {
+		t.Errorf("no per-host entry: got %q, want the project node's box", got)
+	}
+	// A per-host image that names no box still wins over the project's: the deploy runs it.
+	other := &spec.DeployConfig{Deploy: map[string]spec.DeployNode{"pod-x": {Image: "quay.io/fedora/fedora:43"}}}
+	if got := deployBoxBase(uf, other, "pod-x", ""); got != "pod-x" {
+		t.Errorf("per-host registry image: got %q, want the deploy name", got)
+	}
+}
+
 // TestBoxCandyChainFollowsBaseAndFrom is the walk itself: box -> base, first occurrence wins.
 func TestBoxCandyChainFollowsBaseAndFrom(t *testing.T) {
 	uf := &spec.UnifiedFile{Box: spec.BoxMap{
