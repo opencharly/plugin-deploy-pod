@@ -1236,3 +1236,63 @@ check-pod-need-grant:
                     if [ -e /dev/kfd ]; then check_vendor amd amd.com/gpu=all; ran=1; fi
                     [ "$ran" = "1" ] || { echo "no nvidia/amd GPU on this host, so the gpu fixtures cannot be exercised here"; exit 1; }
                     echo NEED-GRANT-GPU-OK
+
+# ---------------------------------------------------------------------------
+# THE R10 BED for a candy's mount point on the FIRST `charly config` (D-VOL-2, plugin-deploy-pod#169).
+#
+# A `mount:` entry that names no path takes the guest path of the box chain's mount point of the
+# same key. On the first configuration there is no per-host record, so the chain starts from the
+# project's own deploy node. The bed configures a fresh deployment and reads the unit it wrote.
+# ---------------------------------------------------------------------------
+pod-mount-point-base:
+    candy:
+        base: docker.io/library/fedora:43
+        build: [rpm]
+        distro: [fedora]
+        candy:
+            - cdi-probe-volume
+
+pod-mount-point:
+    pod:
+        image: pod-mount-point-base
+        disposable: true
+        mount:
+            probe: {}
+
+pod-mount-point-template:
+    local:
+        description: |-
+            Minimal kind:local template for the mount-point bed: composes THIS repo's out-of-tree
+            `plugin-deploy-pod` candy so the host builds the plugin from this worktree.
+        candy:
+            - plugin-deploy-pod
+
+check-pod-mount-point:
+    local:
+        from: pod-mount-point-template
+        host: local
+        disposable: true
+        lifecycle: test
+        plan:
+            - check: >-
+                a first `charly config` of a deployment whose `mount:` entry names no path mounts the
+                volume at the path the box's candy declares for that key
+              id: pod-mount-point-first-config
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-POINT-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    D=pod-mount-point
+                    UNIT="$HOME/.config/containers/systemd/charly-$D.container"
+                    cleanup() { ${CHARLY_BIN} remove $D --purge >/dev/null 2>&1 || true; }
+                    cleanup
+                    trap cleanup EXIT
+                    ${CHARLY_BIN} box build pod-mount-point-base > .check/mp-build.log 2>&1
+                    ${CHARLY_BIN} config $D > .check/mp-config.log 2>&1 || { tail -20 .check/mp-config.log; exit 1; }
+                    grep -qx "Volume=charly-$D--probe:/data" "$UNIT" || { echo "the mount is not at the candy's mount point:"; grep '^Volume=' "$UNIT"; exit 1; }
+                    echo MOUNT-POINT-OK

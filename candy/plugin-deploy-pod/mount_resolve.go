@@ -26,7 +26,6 @@ package deploypod
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -317,7 +316,9 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	}
 	mountPoints := map[string]spec.MountPoint{}
 	if uf != nil {
-		mountPoints = boxMountPoints(uf, deployBoxBase(uf, dc, box, instance))
+		if mountPoints, err = boxMountPoints(uf, deployBoxBase(uf, dc, box, instance)); err != nil {
+			return nil, err
+		}
 	}
 	dataHome, err := storeroot.DataDir()
 	if err != nil {
@@ -408,31 +409,17 @@ func runPullCommand(ctx context.Context, command, runAs string) (string, string,
 	return out.String(), errb.String(), 0, nil
 }
 
-// boxMountPoints collects the box chain's declared mount points (D-VOL-1) into one map, the
-// OUTERMOST box winning (first occurrence), exactly as the deploykit box-volume collection does.
-// A candy body that does not decode is skipped — it is another candy's malformed manifest, not
-// this deploy's, and failing the whole config over it would be worse than the missing mount point
-// (which the resolver reports if a mount actually needs it).
-func boxMountPoints(uf *spec.UnifiedFile, base string) map[string]spec.MountPoint {
-	out := map[string]spec.MountPoint{}
-	for _, name := range boxCandyChain(uf, base) {
-		body, ok := uf.Candy[name]
-		if !ok {
-			continue
-		}
-		var candy spec.Candy
-		if err := json.Unmarshal(body, &candy); err != nil {
-			// A candy whose body does not decode cannot contribute a mount point; say WHICH candy,
-			// so a missing guest path is never reported against the mount when the cause is a
-			// malformed neighbour.
-			fmt.Fprintf(os.Stderr, "Warning: candy %q in the box chain of %q does not decode (%v); its mount points are not read.\n", name, base, err)
-			continue
-		}
-		for key, mp := range candy.Mount {
-			if _, seen := out[key]; !seen {
-				out[key] = mp
-			}
-		}
+// boxMountPoints is the box chain's declared mount points (D-VOL-1) by name, the outermost box
+// winning. loaderkit.CandyMountsForBox reads them: a candy the project discovers or imports is a
+// `from:` directory reference in uf.Candy, whose manifest it opens.
+func boxMountPoints(uf *spec.UnifiedFile, base string) (map[string]spec.MountPoint, error) {
+	declared, err := loaderkit.CandyMountsForBox(uf, base)
+	if err != nil {
+		return nil, fmt.Errorf("the mount points of box %q: %w", base, err)
 	}
-	return out
+	out := make(map[string]spec.MountPoint, len(declared))
+	for _, m := range declared {
+		out[m.Name] = spec.MountPoint{Path: spec.GuestPath(m.Path), Lease: m.Lease, Writable: m.Writable, Pull: m.Pull}
+	}
+	return out, nil
 }
