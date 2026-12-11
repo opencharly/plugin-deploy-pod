@@ -812,7 +812,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			fmt.Fprintf(os.Stderr, "Warning: invalid mount: map for %s, skipping quadlet update: %v\n", key, err)
 			continue
 		}
-		meta.Security.Mounts = deploykit.AppendUnique(meta.Security.Mounts, rendered.args...)
+		meta.Security.Mounts = append(withoutRendered(meta.Security.Mounts, rendered.args), rendered.args...)
 
 		var quadletEnvFile string
 		if overlay, ok := dc.Deploy[key]; ok && overlay.EnvFile != "" {

@@ -82,15 +82,27 @@ func (d *deployMounts) waitPulls(ctx context.Context) error {
 	return nil
 }
 
-// withoutRendered returns the extra mounts without the values this deployment's `mount:` map
-// rendered. The per-host record stores the authored and the label-declared mounts; the rendered
-// ones are derived from the map at every emission, so a stored copy never shadows a later edit.
+// withoutRendered returns the extra mounts without the ones this deployment's `mount:` map owns:
+// a rendered value, and any stored value naming the same source or the same guest path as a
+// rendered one. The per-host record stores the authored and the label-declared mounts; the
+// rendered ones are derived from the map at every emission, so a copy a record still holds never
+// shadows a later edit, whatever the edit changed (the guest path, the backing, the source).
 func withoutRendered(mounts, rendered []string) []string {
+	owned := map[string]bool{}
+	for _, r := range rendered {
+		src, dst, _ := strings.Cut(r, ":")
+		dst, _, _ = strings.Cut(dst, ":")
+		owned["src\x00"+src] = true
+		owned["dst\x00"+dst] = true
+	}
 	var kept []string
 	for _, m := range mounts {
-		if !slices.Contains(rendered, m) {
-			kept = append(kept, m)
+		src, dst, _ := strings.Cut(m, ":")
+		dst, _, _ = strings.Cut(dst, ":")
+		if slices.Contains(rendered, m) || owned["src\x00"+src] || owned["dst\x00"+dst] {
+			continue
 		}
+		kept = append(kept, m)
 	}
 	return kept
 }

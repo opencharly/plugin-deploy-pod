@@ -307,12 +307,22 @@ func TestResolveDeployMounts_RenderOnly(t *testing.T) {
 }
 
 func TestWithoutRendered(t *testing.T) {
-	got := withoutRendered([]string{"/a:/a", "/b:/b", "/c:/c"}, []string{"/b:/b"})
-	if !slices.Equal(got, []string{"/a:/a", "/c:/c"}) {
-		t.Errorf("withoutRendered = %q, want the two mounts the map did not render", got)
+	rendered := []string{"/run/vol/app--vault:/vault2", "/data/app--db:/db:Z"}
+	cases := []struct {
+		name   string
+		stored []string
+		want   []string
+	}{
+		{"keeps what the map did not render", []string{"/a:/a", "/c:/c"}, []string{"/a:/a", "/c:/c"}},
+		{"drops a rendered value", []string{"/a:/a", "/data/app--db:/db:Z"}, []string{"/a:/a"}},
+		{"drops a stale guest path of the same source", []string{"/run/vol/app--vault:/vault", "/a:/a"}, []string{"/a:/a"}},
+		{"drops a stale source at the same guest path", []string{"/old/bind/vault:/vault2", "/a:/a"}, []string{"/a:/a"}},
+		{"only rendered values leave nil", []string{"/data/app--db:/db:Z"}, nil},
 	}
-	if got := withoutRendered([]string{"/a:/a"}, []string{"/a:/a"}); got != nil {
-		t.Errorf("withoutRendered of only rendered values = %q, want nil", got)
+	for _, c := range cases {
+		if got := withoutRendered(c.stored, rendered); !slices.Equal(got, c.want) {
+			t.Errorf("%s: withoutRendered(%q) = %q, want %q", c.name, c.stored, got, c.want)
+		}
 	}
 }
 

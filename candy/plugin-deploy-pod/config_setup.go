@@ -389,7 +389,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if err := mounts.waitPulls(ctx); err != nil {
 		return fmt.Errorf("filling a mount's volume: %w", err)
 	}
-	security.Mounts = append(security.Mounts, mounts.args...)
+	security.Mounts = append(withoutRendered(security.Mounts, mounts.args), mounts.args...)
 
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
 	// box→image naming rule (the namespace document's default.image_registry, then the box LEAF)
