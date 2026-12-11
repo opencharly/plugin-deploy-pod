@@ -32,6 +32,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,6 +82,19 @@ func (d *deployMounts) waitPulls(ctx context.Context) error {
 	return nil
 }
 
+// withoutRendered returns the extra mounts without the values this deployment's `mount:` map
+// rendered. The per-host record stores the authored and the label-declared mounts; the rendered
+// ones are derived from the map at every emission, so a stored copy never shadows a later edit.
+func withoutRendered(mounts, rendered []string) []string {
+	var kept []string
+	for _, m := range mounts {
+		if !slices.Contains(rendered, m) {
+			kept = append(kept, m)
+		}
+	}
+	return kept
+}
+
 // mountResolveContext is everything resolveDeployMounts needs. It is a struct so a unit test can
 // point the roots at a temp dir and control the host SELinux fact, instead of driving the
 // operator's real store.
@@ -101,6 +115,10 @@ type mountResolveContext struct {
 	// `base_user`): a mount point's guest `~/` path is relative to it. Empty when the image
 	// carries no home; a `~/` guest path then refuses rather than rendering relative.
 	Home string
+	// RenderOnly renders the mount values and the encrypted plaintext directories only: it takes
+	// no writer lease, starts no fill and creates no directory. A unit regeneration needs the text
+	// a unit carries, not the volume's content.
+	RenderOnly bool
 	// SELinux is the host's SELinux state (deploykit.HostSELinuxEnabled in production).
 	SELinux bool
 	// PullEnv carries optional seams a fill needs beyond the local file system (a command arm's
@@ -170,7 +188,7 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		if backing == deploykit.VolumeBackingEncrypted {
 			out.encryptedDirs = append(out.encryptedDirs, source)
 		}
-		if backing == deploykit.VolumeBackingBind {
+		if backing == deploykit.VolumeBackingBind && !rc.RenderOnly {
 			// A bind source is a host directory the engine mounts; ensure it exists so a mount
 			// with no fill still has its backing (podman would create it, but only after start).
 			if e := os.MkdirAll(source, 0o755); e != nil {
@@ -191,6 +209,9 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 			return nil, fmt.Errorf("mount %q: %w", key, e)
 		}
 		out.args = append(out.args, rendered.PodmanArg())
+		if rc.RenderOnly {
+			continue
+		}
 
 		// The writer lease is taken BEFORE the container starts (D-VOL-6). A reader
 		// (writable:false) and a shared-mode writer take a no-op lease that conflicts with no
@@ -298,7 +319,7 @@ func effectiveLeaseMode(lease string) string {
 // resolveDeployMountsForConfig is the production entry: it reads the deployment's project-authored
 // `mount:` map, the box chain's declared mount points (from the caller's already-loaded unified
 // file, so no second project load), and the D-STORE-1 roots, then resolves.
-func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance, home string) (*deployMounts, error) {
+func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance, home string, renderOnly bool) (*deployMounts, error) {
 	mounts, err := loadProjectMounts(ctx, ex, box, instance)
 	if err != nil {
 		return nil, fmt.Errorf("resolving the project-declared mount map: %w", err)
@@ -326,6 +347,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	}
 	return resolveDeployMounts(ctx, mountResolveContext{
 		DeploymentIdentity: deploykit.DeploymentVolumeIdentity(box, instance),
+		RenderOnly:         renderOnly,
 		Mounts:             mounts,
 		MountPoints:        mountPoints,
 		Home:               home,

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -261,6 +262,60 @@ func TestResolveDeployMounts_EncryptedRendersPlainDir(t *testing.T) {
 
 // TestResolveDeployMounts_UnknownBackingRefused proves the backing word is validated by the one
 // D-VOL-3 mapping.
+// TestResolveDeployMounts_RenderOnly proves the regeneration mode: the unit text (the rendered
+// values and the encrypted directories) is the same as a start's, while no lease is taken (an
+// exclusive holder elsewhere does not refuse it), no fill starts and no bind source is created.
+func TestResolveDeployMounts_RenderOnly(t *testing.T) {
+	f := newMountResolveFixture(t)
+	mounts := map[string]spec.Mount{
+		"db":    {Path: "/var/lib/db", Name: "db"},
+		"vault": {Path: "/vault", Type: "encrypted"},
+		"dir":   {Path: "/dir", Type: "bind"},
+	}
+	mps := map[string]spec.MountPoint{"db": {Lease: deploykit.VolumeLeaseExclusive}}
+
+	holder, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"db": mounts["db"]}, mps, false))
+	if err != nil {
+		t.Fatalf("holder lease: %v", err)
+	}
+	defer holder.release()
+
+	full := f.ctx(mounts, mps, false)
+	full.DeploymentIdentity = "other"
+	if _, err := resolveDeployMounts(context.Background(), full); err == nil {
+		t.Fatal("a start of a second deployment on the exclusive volume succeeded, want the lease conflict")
+	}
+
+	render := full
+	render.RenderOnly = true
+	got, err := resolveDeployMounts(context.Background(), render)
+	if err != nil {
+		t.Fatalf("render-only resolve: %v", err)
+	}
+	if len(got.args) != 3 {
+		t.Errorf("args = %q, want the three rendered values", got.args)
+	}
+	if len(got.encryptedDirs) != 1 || !strings.HasPrefix(got.encryptedDirs[0], f.runtimeDir) {
+		t.Errorf("encryptedDirs = %q, want the one plaintext dir under %s", got.encryptedDirs, f.runtimeDir)
+	}
+	if len(got.leases) != 0 || len(got.pulls) != 0 {
+		t.Errorf("render-only held %d lease(s) and %d fill(s), want none", len(got.leases), len(got.pulls))
+	}
+	if _, err := os.Stat(filepath.Join(f.dataHome, "volume")); !os.IsNotExist(err) {
+		t.Errorf("render-only created the bind source (stat err = %v), want no directory", err)
+	}
+}
+
+func TestWithoutRendered(t *testing.T) {
+	got := withoutRendered([]string{"/a:/a", "/b:/b", "/c:/c"}, []string{"/b:/b"})
+	if !slices.Equal(got, []string{"/a:/a", "/c:/c"}) {
+		t.Errorf("withoutRendered = %q, want the two mounts the map did not render", got)
+	}
+	if got := withoutRendered([]string{"/a:/a"}, []string{"/a:/a"}); got != nil {
+		t.Errorf("withoutRendered of only rendered values = %q, want nil", got)
+	}
+}
+
 func TestResolveDeployMounts_UnknownBackingRefused(t *testing.T) {
 	f := newMountResolveFixture(t)
 	_, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"x": {Path: "/x", Type: "nope"}}, nil, false))
@@ -439,7 +494,7 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 	}
 	loadProjectMounts = mountStub
 
-	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "")
+	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "", false)
 	if err != nil {
 		t.Fatalf("resolveDeployMountsForConfig(): %v", err)
 	}
@@ -458,7 +513,7 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 
 	// The exclusive lease from the box mount point is held: a second deployment mounting the same
 	// named volume contending on it is refused with the SDK's named conflict.
-	_, err = resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "other", "")
+	_, err = resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "other", "", false)
 	if err == nil {
 		t.Fatal("a second deployment's resolve of the exclusive volume succeeded, want a refusal")
 	}

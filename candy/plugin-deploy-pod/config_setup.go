@@ -381,7 +381,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		uf = nil
 		ufOK = false
 	}
-	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home)
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home, false)
 	if err != nil {
 		return err
 	}
@@ -573,9 +573,13 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		qcfg.Env = append(qcfg.Env, c.Env...)
 	}
 
+	// The record keeps what is authored or declared by the image; the values rendered from the
+	// `mount:` map are derived again at every emission.
+	persisted := security
+	persisted.Mounts = withoutRendered(security.Mounts, mounts.args)
 	saveInput := spec.SaveDeployStateInput{
 		Publish: c.Publish, Env: kit.EnvPairsToMap(c.Env), CleanEnv: c.Clean,
-		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &security, Volume: deployVolumes,
+		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &persisted, Volume: deployVolumes,
 		Sidecar: deploySidecars, Tunnel: meta.Tunnel, SecretNames: secretDepNames(&meta),
 		Box: deployBoxName, Target: "pod",
 	}

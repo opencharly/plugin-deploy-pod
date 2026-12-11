@@ -799,6 +799,21 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			continue
 		}
 
+		// The deployment's `mount:` map, rendered the way `charly config` renders it (without the
+		// lease and the fill, which belong to a start): its values and its encrypted directories
+		// reach the regenerated unit, so the unit keeps its mount command and its mountpoint gate.
+		uf, _, ufErr := loadProjectUnified(ctx, ex, boxName)
+		if ufErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: loading the project for %s failed (%v); its mount box chain sees no project entries.\n", key, ufErr)
+			uf = nil
+		}
+		rendered, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, boxName, instance, meta.Home, true)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: invalid mount: map for %s, skipping quadlet update: %v\n", key, err)
+			continue
+		}
+		meta.Security.Mounts = deploykit.AppendUnique(meta.Security.Mounts, rendered.args...)
+
 		var quadletEnvFile string
 		if overlay, ok := dc.Deploy[key]; ok && overlay.EnvFile != "" {
 			quadletEnvFile = kit.ExpandHostHome(overlay.EnvFile)
@@ -862,7 +877,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			Tunnel: tunnelCfg, UID: meta.UID, GID: meta.GID, Env: envVars, EnvFile: quadletEnvFile,
 			Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 			Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
-			EncryptedDirs: deploykit.EncryptedBindDirs(bindMounts), KeyringBackend: isKeyring,
+			EncryptedDirs: append(deploykit.EncryptedBindDirs(bindMounts), rendered.encryptedDirs...), KeyringBackend: isKeyring,
 			PodName: podName, Sidecar: resolvedSidecars,
 		}
 		if quadletEnvFile != "" {
