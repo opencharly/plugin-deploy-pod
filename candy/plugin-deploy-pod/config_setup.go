@@ -358,6 +358,9 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if err != nil {
 		return err
 	}
+	if err := createDerivedBindDirs(deployVolumes, bindMounts); err != nil {
+		return err
+	}
 
 	// The D-VOL-2 mount surface: the deployment's `mount:` map resolved through the ONE D-VOL-3
 	// mapping, then leased (D-VOL-6) and filled (D-PULL-1) BEFORE the container starts. The rendered
