@@ -1,6 +1,9 @@
 package deploypod
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/spec/spec"
 )
@@ -13,4 +16,24 @@ func resolveDeployVolumeBacking(imageBox, deployName, instance string, labelVolu
 	}
 	volumes, binds := deploykit.ResolveVolumeBacking(imageBox, deployName, instance, labelVolumes, deployVolumes, encPath, volumesPath)
 	return volumes, binds, nil
+}
+
+// createDerivedBindDirs creates the directory of every bind placement that names no `host`: its
+// path is derived from the volumes root, so the deployment that owns the placement creates it
+// before the container starts. A bind with a `host` is the operator's own path and is left as is.
+func createDerivedBindDirs(deployVolumes []spec.DeployVolume, binds []deploykit.ResolvedBindMount) error {
+	for _, dv := range deployVolumes {
+		if dv.Type != "bind" || dv.Host != "" {
+			continue
+		}
+		for _, bm := range binds {
+			if bm.Name != dv.Name {
+				continue
+			}
+			if err := os.MkdirAll(bm.HostPath, 0o755); err != nil {
+				return fmt.Errorf("volume %q: %w", dv.Name, err)
+			}
+		}
+	}
+	return nil
 }

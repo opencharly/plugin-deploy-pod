@@ -2,7 +2,7 @@ module github.com/opencharly/plugin-deploy-pod/candy/plugin-deploy-pod
 
 go 1.26.8
 
-require github.com/opencharly/sdk v0.2026345.2017
+require github.com/opencharly/sdk v0.2026345.2031
 
 require (
 	cuelabs.dev/go/oci/ociregistry v0.0.0-20251212221603-3adeb8663819 // indirect
