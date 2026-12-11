@@ -389,7 +389,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if err := mounts.waitPulls(ctx); err != nil {
 		return fmt.Errorf("filling a mount's volume: %w", err)
 	}
-	security.Mounts = append(withoutRendered(security.Mounts, mounts.args), mounts.args...)
+	security.Mounts = append(withoutRendered(security.Mounts, mounts), mounts.args...)
 
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
 	// box→image naming rule (the namespace document's default.image_registry, then the box LEAF)
@@ -576,7 +576,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// The record keeps what is authored or declared by the image; the values rendered from the
 	// `mount:` map are derived again at every emission.
 	persisted := security
-	persisted.Mounts = withoutRendered(security.Mounts, mounts.args)
+	persisted.Mounts = withoutRendered(security.Mounts, mounts)
 	saveInput := spec.SaveDeployStateInput{
 		Publish: c.Publish, Env: kit.EnvPairsToMap(c.Env), CleanEnv: c.Clean,
 		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &persisted, Volume: deployVolumes,

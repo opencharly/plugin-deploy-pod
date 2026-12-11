@@ -307,7 +307,10 @@ func TestResolveDeployMounts_RenderOnly(t *testing.T) {
 }
 
 func TestWithoutRendered(t *testing.T) {
-	rendered := []string{"/run/vol/app--vault:/vault2", "/data/app--db:/db:Z"}
+	d := &deployMounts{
+		args:         []string{"/run/vol/app--vault:/vault2", "/data/app--db:/db:Z"},
+		ownedSources: []string{"charly-app--vault", "/data/volume/app--vault", "/run/vol/app--vault", "charly-app--db", "/data/app--db", "/run/vol/app--db"},
+	}
 	cases := []struct {
 		name   string
 		stored []string
@@ -317,12 +320,17 @@ func TestWithoutRendered(t *testing.T) {
 		{"drops a rendered value", []string{"/a:/a", "/data/app--db:/db:Z"}, []string{"/a:/a"}},
 		{"drops a stale guest path of the same source", []string{"/run/vol/app--vault:/vault", "/a:/a"}, []string{"/a:/a"}},
 		{"drops a stale source at the same guest path", []string{"/old/bind/vault:/vault2", "/a:/a"}, []string{"/a:/a"}},
+		{"drops a stale engine volume of a changed backing and guest path", []string{"charly-app--vault:/vault", "/a:/a"}, []string{"/a:/a"}},
+		{"drops a stale data directory of a changed backing and guest path", []string{"/data/volume/app--vault:/vault", "/a:/a"}, []string{"/a:/a"}},
 		{"only rendered values leave nil", []string{"/data/app--db:/db:Z"}, nil},
 	}
 	for _, c := range cases {
-		if got := withoutRendered(c.stored, rendered); !slices.Equal(got, c.want) {
+		if got := withoutRendered(c.stored, d); !slices.Equal(got, c.want) {
 			t.Errorf("%s: withoutRendered(%q) = %q, want %q", c.name, c.stored, got, c.want)
 		}
+	}
+	if got := withoutRendered([]string{"/a:/a"}, nil); !slices.Equal(got, []string{"/a:/a"}) {
+		t.Errorf("withoutRendered with no resolved map = %q, want the stored mounts unchanged", got)
 	}
 }
 

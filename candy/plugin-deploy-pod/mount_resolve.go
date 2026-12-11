@@ -54,6 +54,9 @@ type deployMounts struct {
 	// encryptedDirs are the plaintext directories of the encrypted-backed mounts, whose cipher
 	// the unit mounts before start.
 	encryptedDirs []string
+	// ownedSources are every storage the realized volumes of the map can have (the engine volume,
+	// the data directory, the encrypted plaintext), whichever backing the entry names.
+	ownedSources []string
 }
 
 // release drops every held lease. A nil/empty deployMounts is safe.
@@ -83,23 +86,29 @@ func (d *deployMounts) waitPulls(ctx context.Context) error {
 }
 
 // withoutRendered returns the extra mounts without the ones this deployment's `mount:` map owns:
-// a rendered value, and any stored value naming the same source or the same guest path as a
-// rendered one. The per-host record stores the authored and the label-declared mounts; the
-// rendered ones are derived from the map at every emission, so a copy a record still holds never
-// shadows a later edit, whatever the edit changed (the guest path, the backing, the source).
-func withoutRendered(mounts, rendered []string) []string {
+// a rendered value, a stored value naming the same guest path as one, and a stored value naming
+// any storage of a volume the map realizes (D-VOL-3: the engine volume, the data directory or the
+// encrypted plaintext of the realized name). The per-host record stores the authored and the
+// label-declared mounts; the rendered ones are derived from the map at every emission, so a copy
+// a record still holds never shadows a later edit of the guest path or the backing.
+func withoutRendered(mounts []string, d *deployMounts) []string {
+	if d == nil {
+		return mounts
+	}
 	owned := map[string]bool{}
-	for _, r := range rendered {
-		src, dst, _ := strings.Cut(r, ":")
+	for _, r := range d.args {
+		_, dst, _ := strings.Cut(r, ":")
 		dst, _, _ = strings.Cut(dst, ":")
-		owned["src\x00"+src] = true
 		owned["dst\x00"+dst] = true
+	}
+	for _, src := range d.ownedSources {
+		owned["src\x00"+src] = true
 	}
 	var kept []string
 	for _, m := range mounts {
 		src, dst, _ := strings.Cut(m, ":")
 		dst, _, _ = strings.Cut(dst, ":")
-		if slices.Contains(rendered, m) || owned["src\x00"+src] || owned["dst\x00"+dst] {
+		if slices.Contains(d.args, m) || owned["src\x00"+src] || owned["dst\x00"+dst] {
 			continue
 		}
 		kept = append(kept, m)
@@ -171,6 +180,7 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 			return nil, fmt.Errorf("mount %q: %w", key, e)
 		}
 
+		out.ownedSources = append(out.ownedSources, storage.EngineVolume, storage.DataDir, storage.EncryptedPlainDir)
 		backing := mount.Type
 		if backing == "" {
 			backing = deploykit.VolumeBackingNamed
