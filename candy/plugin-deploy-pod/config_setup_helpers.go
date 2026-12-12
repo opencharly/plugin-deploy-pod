@@ -468,6 +468,7 @@ func runConfigDirect(rt *kit.ResolvedRuntime, sel podSelection, qcfg deploykit.Q
 	if err != nil {
 		return err
 	}
+	args = leasedRun(qcfg.BoxName, qcfg.Instance, qcfg.LeaseLocks, sel.binary(), args)
 	cmd := exec.Command(args[0], args[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -792,7 +793,8 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 			Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
 			EncryptedDirs: append(deploykit.EncryptedBindDirs(bindMounts), rendered.encryptedDirs...), KeyringBackend: isKeyring,
-			PodName: podName, Sidecar: resolvedSidecars,
+			LeaseLocks: rendered.leaseLocks,
+			PodName:    podName, Sidecar: resolvedSidecars,
 		}
 		if quadletEnvFile != "" {
 			qcfg.Env = append([]string{}, globalEnv...)

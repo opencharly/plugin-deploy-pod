@@ -577,7 +577,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		UID: uid, GID: gid, Env: envVars, EnvFile: quadletEnvFile, Instance: c.Instance,
 		Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
 		Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
-		EncryptedDirs: encryptedDirs, KeyringBackend: isKeyring,
+		EncryptedDirs: encryptedDirs, KeyringBackend: isKeyring, LeaseLocks: mounts.leaseLocks,
 		PodName: podName, Sidecar: resolvedSidecars,
 	}
 	if quadletEnvFile != "" {

@@ -127,6 +127,9 @@ func resolvePodStartQuadlet(ctx context.Context, ex *sdk.Executor, box, instance
 		DirectDeploy:  directDeploy,
 		EngineBin:     sel.binary(),
 	}
+	if err := leaseStartPlan(ctx, ex, box, instance, rt, plan); err != nil {
+		return nil, podSelection{}, err
+	}
 	// Encrypted-volume mounts are skipped in direct-deploy mode (those require systemd-run --scope).
 	if !directDeploy {
 		encJSON, err := resolvePodEncEnsurePlan(ctx, ex, box, instance, false)
@@ -155,6 +158,8 @@ type podRuntimeImage struct {
 	// mountArgs are the rendered `source:target[:opts]` values of the deployment's `mount:` map
 	// (D-VOL-2), the extra-mount channel the launch argv emits beside the label volumes.
 	mountArgs []string
+	// leaseLocks are the lease files a launch of this image holds (D-VOL-6).
+	leaseLocks []string
 	// encryptedDirs are the plaintext directories of the map's encrypted entries.
 	encryptedDirs []string
 }
@@ -223,7 +228,7 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 	// imageRef came from resolveDeployRefLocal, which already applies the box→image naming rule
 	// (registry → leaf) before the existence check — the ONE place the ref is composed. The
 	// former re-resolve-on-meta.Registry branch was a second naming rule applied after the fact.
-	return &podRuntimeImage{detected: detected, grant: grant, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: dv.volumes, bindMounts: dv.bindMounts, mountArgs: dv.mountArgs, encryptedDirs: dv.encryptedDirs}, nil
+	return &podRuntimeImage{detected: detected, grant: grant, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: dv.volumes, bindMounts: dv.bindMounts, mountArgs: dv.mountArgs, encryptedDirs: dv.encryptedDirs, leaseLocks: dv.leaseLocks}, nil
 }
 
 // directVolumes is what a directly launched pod mounts: the label volumes the map leaves to the
@@ -233,6 +238,7 @@ type directVolumes struct {
 	bindMounts    []deploykit.ResolvedBindMount
 	mountArgs     []string
 	encryptedDirs []string
+	leaseLocks    []string
 }
 
 // verifyEncryptedMounted refuses a launch that would bind an encrypted mount's plaintext
@@ -275,7 +281,7 @@ func resolveDirectVolumes(ctx context.Context, ex *sdk.Executor, dc *deploykit.D
 	if err != nil {
 		return nil, err
 	}
-	return &directVolumes{volumes: volumes, bindMounts: bindMounts, mountArgs: mounts.args, encryptedDirs: mounts.encryptedDirs}, nil
+	return &directVolumes{volumes: volumes, bindMounts: bindMounts, mountArgs: mounts.args, encryptedDirs: mounts.encryptedDirs, leaseLocks: mounts.leaseLocks}, nil
 }
 
 // resolvePodStartDirect resolves the direct-mode (non-unit) start plan: the launch argv the
@@ -389,7 +395,7 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 	tunnel := resolvePodTunnelPlan(dc, box, instance)
 
 	return &spec.PodLifecyclePlan{
-		Mode: "direct", ContainerName: name, RunArgv: argv, EngineBin: sel.binary(),
+		Mode: "direct", ContainerName: name, RunArgv: leasedRun(box, instance, img.leaseLocks, sel.binary(), argv), EngineBin: sel.binary(),
 		Enc: encJSON, Tunnel: tunnel,
 	}, sel, nil
 }
