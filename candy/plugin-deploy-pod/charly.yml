@@ -23,8 +23,7 @@ plugin-deploy-pod:
             own code, and runs podman build + the deploy-name alias tag via its served host
             executor. Each per-step Containerfile fragment is rendered HOST-SIDE over the
             generic "step-emit" host-builder (deploykit.OCITarget.EmitStepOp →
-            HostBuild("step-emit","oci-emit-step",…) → the host's dispatchOCIStep, byte-identical to
-            the former in-core emitStep) — so the render lives in the candy while each step
+            HostBuild("step-emit","oci-emit-step",…) → the host's dispatchOCIStep) — so the render lives in the candy while each step
             fragment crosses the reverse channel. The bed runner / `charly start` configs +
             starts the container.
             So there is NO per-step venue walk for pod: this plugin's Invoke does NOT call
@@ -41,18 +40,14 @@ plugin-deploy-pod:
             resolves the QuadletConfig + computes the paths + provisions dirs/secrets +
             runs the systemctl/enc/seed side-effects, then connects this plugin on-demand
             (connectPluginByWordRef, like the credential/vm/kube host out-calls) and Invokes
-            OpConfigWrite — so the WRITE is the plugin's, byte-identical to the former
-            in-core write phase.
+            OpConfigWrite — so the WRITE is the plugin's.
             Every shell step this plugin drives on the venue goes through ONE helper
             (venueRun, venue_exec.go): it runs the step with the CAPTURING primitive and, on
             failure, returns an error naming the operation, the artifact it operated on AND the
-            venue's OWN cause — the venue's stderr, or its exit code when it printed nothing. The
-            silent path is gone from this plugin: a failing deploy-name alias tag now reads
-            `plugin-deploy-pod deploy-name alias tag (<deploy>): Error: <image>: image not known`
-            where it used to read `... : command exited 125` with nothing naming the image, the
-            reason or the venue (opencharly/plugin-deploy-pod#19). MEASURED live on a real pod
-            stop: before, `plugin-deploy-pod stop (<name>): command exited 125`; after,
-            `plugin-deploy-pod stop (<name>): Error: no container with name or ID "<name>" found`.
+            venue's OWN cause — the venue's stderr, or its exit code when it printed nothing. A
+            failing deploy-name alias tag reads
+            `plugin-deploy-pod deploy-name alias tag (<deploy>): Error: <image>: image not known`,
+            so no failure on this path is silent.
         plugin:
             providers:
                 - deploy:pod
