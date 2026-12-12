@@ -377,7 +377,8 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		uf = nil
 		ufOK = false
 	}
-	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home, false, placements)
+	seed := &boxSeed{Engine: string(sel.Engine), ImageRef: imageRef, Meta: &meta}
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home, false, placements, seed)
 	if err != nil {
 		return err
 	}
@@ -691,6 +692,11 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 			if _, err := ex.InvokeProvider(ctx, "verb", "enc", sdk.OpExecute, ensureJSON, nil, sdk.InvokeProviderOpts{}); err != nil {
 				return fmt.Errorf("setting up encrypted volumes: %w", err)
 			}
+		}
+		// D-VOL-7: the plaintext of an encrypted mount is mounted at this step, so an empty volume
+		// starts as the box's content before the volumes are unmounted.
+		if err := mounts.seedEncrypted(seed); err != nil {
+			return err
 		}
 		if !c.KeepMounted {
 			unmountJSON, unErr := resolvePodEncUnmountPlan(ctx, ex, c.Box, c.Instance)

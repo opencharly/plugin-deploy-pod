@@ -27,7 +27,7 @@ func directVolumesFixture(t *testing.T, authored map[string]spec.Mount, label []
 	}
 	meta := &spec.BoxMetadata{Box: "app", Home: "/home/user", Volume: label}
 	rt := &kit.ResolvedRuntime{EncryptedStoragePath: filepath.Join(f.dataHome, "enc"), VolumesPath: filepath.Join(f.dataHome, "volumes")}
-	return resolveDirectVolumes(context.Background(), nil, nil, nil, "app", "", meta, rt, volumeFlag, bind)
+	return resolveDirectVolumes(context.Background(), nil, nil, nil, "app", "", meta, rt, volumeFlag, bind, nil)
 }
 
 // TestResolveDirectVolumes_MapRendersOnTheArgv pins the direct launch: a deployment whose

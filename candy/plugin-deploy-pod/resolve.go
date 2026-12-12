@@ -216,7 +216,7 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 	if err != nil {
 		return nil, fmt.Errorf("loading the project for deploy %q: %w", box, err)
 	}
-	dv, err := resolveDirectVolumes(ctx, ex, dc, uf, box, instance, &meta, rt, volumeFlag, bind)
+	dv, err := resolveDirectVolumes(ctx, ex, dc, uf, box, instance, &meta, rt, volumeFlag, bind, &boxSeed{Engine: string(sel.Engine), ImageRef: imageRef, Meta: &meta})
 	if err != nil {
 		return nil, err
 	}
@@ -252,12 +252,12 @@ func (d *directVolumes) verifyEncryptedMounted(box string) error {
 // argv carries; the leases are held while the map resolves and the fills complete before the
 // container starts. A guest path has one mount, so the image label's volumes enter only where the
 // map renders nothing, placed by the per-host record's own `volume:` list.
-func resolveDirectVolumes(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance string, meta *spec.BoxMetadata, rt *kit.ResolvedRuntime, volumeFlag, bind []string) (*directVolumes, error) {
+func resolveDirectVolumes(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance string, meta *spec.BoxMetadata, rt *kit.ResolvedRuntime, volumeFlag, bind []string, seed *boxSeed) (*directVolumes, error) {
 	placements, err := mountPlacements(volumeFlag, bind, nil, box)
 	if err != nil {
 		return nil, err
 	}
-	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, box, instance, meta.Home, false, placements)
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, box, instance, meta.Home, false, placements, seed)
 	if err != nil {
 		return nil, err
 	}

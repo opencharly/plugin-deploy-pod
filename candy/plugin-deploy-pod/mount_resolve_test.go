@@ -512,7 +512,7 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 	}
 	loadProjectMounts = mountStub
 
-	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "", false, nil)
+	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "", false, nil, nil)
 	if err != nil {
 		t.Fatalf("resolveDeployMountsForConfig(): %v", err)
 	}
@@ -531,7 +531,7 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 
 	// The exclusive lease from the box mount point is held: a second deployment mounting the same
 	// named volume contending on it is refused with the SDK's named conflict.
-	_, err = resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "other", "", false, nil)
+	_, err = resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "other", "", false, nil, nil)
 	if err == nil {
 		t.Fatal("a second deployment's resolve of the exclusive volume succeeded, want a refusal")
 	}

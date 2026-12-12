@@ -713,7 +713,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			fmt.Fprintf(os.Stderr, "Warning: loading the project for %s failed (%v); its mount box chain sees no project entries.\n", key, ufErr)
 			uf = nil
 		}
-		rendered, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, boxName, instance, meta.Home, true, nil)
+		rendered, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, boxName, instance, meta.Home, true, nil, nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: invalid mount: map for %s, skipping quadlet update: %v\n", key, err)
 			continue
