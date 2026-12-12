@@ -87,8 +87,6 @@ func applyVolumeNode(mount spec.Mount, point spec.MountPoint, nodes map[string]s
 		unsupported = "type: encrypted"
 	case node.External:
 		unsupported = "external:"
-	case node.From != "":
-		unsupported = "from:"
 	case len(node.Pull) > 0:
 		unsupported = "pull:"
 	case node.Config != nil:

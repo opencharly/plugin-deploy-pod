@@ -854,6 +854,38 @@ pod-mount-home:
                 type: bind
                 host: /var/tmp/charly-check-mount-fill/home
 
+# The volumes of the `from:` arm (D-VOL-7): a source on the bed's scratch path, a volume cloned
+# from it, and one that starts as the fixture box's content at its mount point.
+mount-fill-source:
+    volume:
+        description: the volume the clone is made from
+        host: /var/tmp/charly-check-mount-fill/source
+
+mount-fill-clone:
+    volume:
+        description: a volume that starts as a clone of mount-fill-source
+        from: mount-fill-source
+        host: /var/tmp/charly-check-mount-fill/clone
+
+mount-fill-boxed:
+    volume:
+        description: a volume that starts as the fixture box's content at its mount point
+        from: mount-fill-image
+        host: /var/tmp/charly-check-mount-fill/boxed
+
+pod-mount-from:
+    pod:
+        description: the deployment that mounts the cloned and the box-filled volume
+        image: mount-fill-image
+        disposable: true
+        mount:
+            copy:
+                path: /copy
+                name: mount-fill-clone
+            repos:
+                path: /etc/yum.repos.d
+                name: mount-fill-boxed
+
 mount-fill-template:
     local:
         description: |-
@@ -927,6 +959,35 @@ check-pod-mount-fill:
                     grep -q 'mount-fill-payload' "$ROOT/seed.txt" || { echo "the target has unexpected content"; cat "$ROOT/seed.txt"; exit 1; }
                     cat "$ROOT/seed.txt"
                     echo MOUNT-FILL-PRESENT-OK
+            - check: >-
+                FROM FILLS AT CONFIG (D-VOL-7): a volume whose node names another volume starts
+                as its clone, one whose node names a box starts as that box's content at the
+                mount's guest path, and a second config leaves a file that is already there
+                (D-VOL-4). Both targets are absent before.
+              id: mount-fill-from
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-FILL-FROM-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    ROOT=/var/tmp/charly-check-mount-fill
+                    mkdir -p "$ROOT/source/sub"
+                    printf 'cloned-payload\n' > "$ROOT/source/sub/model"
+                    chmod 600 "$ROOT/source/sub/model"
+                    test ! -e "$ROOT/clone" && test ! -e "$ROOT/boxed" || { echo "a target exists before the fill"; exit 1; }
+                    ${CHARLY_BIN} config pod-mount-from > .check/mount-from-config.log 2>&1 || { tail -8 .check/mount-from-config.log; exit 1; }
+                    grep -q cloned-payload "$ROOT/clone/sub/model" || { echo "the clone lacks the source's file"; ls -laR "$ROOT/clone"; exit 1; }
+                    ls "$ROOT/boxed" | grep -m1 '\.repo$' || { echo "the box content is missing"; ls -la "$ROOT/boxed"; exit 1; }
+                    printf 'operator\n' > "$ROOT/clone/sub/model"
+                    ${CHARLY_BIN} config pod-mount-from > .check/mount-from-config2.log 2>&1 || { tail -8 .check/mount-from-config2.log; exit 1; }
+                    grep -q operator "$ROOT/clone/sub/model" || { echo "a second config overwrote a file"; exit 1; }
+                    ${CHARLY_BIN} deploy del pod-mount-from
+                    echo MOUNT-FILL-FROM-OK
             - check: >-
                 GUEST HOME RESOLVED: the mount point authored `~/…` renders at the box user's
                 home (the image's ai.opencharly.home) in the engine unit, never as a relative

@@ -75,7 +75,6 @@ func TestApplyVolumeNode_RefusesWhatItDoesNotRealize(t *testing.T) {
 	for want, node := range map[string]spec.VolumeFields{
 		"type: encrypted": {Type: deploykit.VolumeBackingEncrypted},
 		"external:":       {External: true},
-		"from:":           {From: "some-box"},
 		"pull:":           {Pull: []spec.Pull{map[string]any{"url": "https://example.org/f"}}},
 		"config:":         {Config: map[string]any{"k": "v"}},
 	} {

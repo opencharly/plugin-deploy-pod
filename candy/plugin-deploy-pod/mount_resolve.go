@@ -55,41 +55,14 @@ type boxSeed struct {
 	Meta     *spec.BoxMetadata
 }
 
-// mountSeed is one fill of a volume: the box's content at Target into the storage at Source.
-type mountSeed struct {
-	Target string
-	Source string
-}
-
-// seedBoxPath is the sdk's one copy of a box's content into a host directory; a package variable
-// so a test can record the call.
-var seedBoxPath = deploykit.SeedBoxPath
-
-// fill starts an empty volume as the box's own content at the mount's guest path (D-VOL-7): once,
-// because a directory that holds anything is not empty, and the box's content never lands beside
-// what an operator or an earlier run put there.
-func (b *boxSeed) fill(s mountSeed) error {
-	entries, err := os.ReadDir(s.Source)
-	if err != nil {
-		return fmt.Errorf("reading %s: %w", s.Source, err)
-	}
-	if len(entries) > 0 {
-		return nil
-	}
-	if err := seedBoxPath(b.Engine, b.ImageRef, b.Meta, s.Target, s.Source); err != nil {
-		return fmt.Errorf("starting the volume at %s as the box's content at %s: %w", s.Source, s.Target, err)
-	}
-	return nil
-}
-
 // seedEncrypted fills the encrypted-backed mounts whose plaintext directory is mounted: the
 // caller runs the encrypted-volume plan first.
-func (d *deployMounts) seedEncrypted(b *boxSeed) error {
-	if d == nil || b == nil {
+func (d *deployMounts) seedEncrypted() error {
+	if d == nil {
 		return nil
 	}
-	for _, s := range d.encryptedSeeds {
-		if err := b.fill(s); err != nil {
+	for _, f := range d.encryptedSeeds {
+		if err := fillVolume(f); err != nil {
 			return err
 		}
 	}
@@ -110,7 +83,7 @@ type deployMounts struct {
 	ownedSources []string
 	// encryptedSeeds are the encrypted-backed mounts whose box content is filled after the
 	// encrypted-volume plan has mounted their plaintext directory.
-	encryptedSeeds []mountSeed
+	encryptedSeeds []deploykit.VolumeFill
 	// targets are the guest paths the map's mounts render at, expanded to absolute paths: the
 	// guest paths no other surface may mount.
 	targets []string
@@ -227,6 +200,8 @@ type mountResolveContext struct {
 	Volumes map[string]spec.VolumeFields
 	// Box is the deployment's box, which declares the mount points; a refusal names it (D-VAL-18).
 	Box string
+	// BoxImage resolves the box a volume node's `from:` names to its image.
+	BoxImage func(box string) (string, *spec.BoxMetadata, error)
 }
 
 // resolveDeployMounts resolves a deployment's `mount:` map into rendered mount values, held
@@ -251,6 +226,8 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 
 	for _, key := range keys {
 		mount := rc.Mounts[key]
+		name, _ := mount.Name.(string)
+		from := string(rc.Volumes[name].From)
 		mount, mp, e := applyVolumeNode(mount, rc.MountPoints[key], rc.Volumes, rc.Box)
 		if e != nil {
 			return nil, fmt.Errorf("mount %q: %w", key, e)
@@ -339,18 +316,24 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 			out.leases = append(out.leases, lease)
 		}
 
-		// D-VOL-7: a writable volume with no other source starts as the box's content at the
-		// mount's guest path. The engine fills a new named volume itself; a bind source is filled
-		// here, an encrypted one once its plaintext is mounted. The box content comes first: a
-		// `pull:` row fills what is still missing.
-		if rc.Seed != nil && writable {
-			switch backing {
-			case deploykit.VolumeBackingBind:
-				if e := rc.Seed.fill(mountSeed{Target: target, Source: source}); e != nil {
-					return nil, fmt.Errorf("mount %q: %w", key, e)
-				}
-			case deploykit.VolumeBackingEncrypted:
-				out.encryptedSeeds = append(out.encryptedSeeds, mountSeed{Target: target, Source: source})
+		// D-VOL-7: a volume starts as its node's `from:`; without one, a writable volume starts as
+		// the box's content at the mount's guest path, which the engine copies into a new named
+		// volume itself. A bind source is filled here, an encrypted one once its plaintext is
+		// mounted. The fill comes first: a `pull:` row fills what is still missing.
+		var fill *deploykit.VolumeFill
+		if from != "" {
+			if fill, e = rc.fromFill(from, target); e != nil {
+				return nil, fmt.Errorf("mount %q: %w", key, e)
+			}
+		} else if rc.Seed != nil && writable && backing != deploykit.VolumeBackingNamed {
+			fill = &deploykit.VolumeFill{Engine: rc.Seed.Engine, ImageRef: rc.Seed.ImageRef, Meta: rc.Seed.Meta, BoxPath: target}
+		}
+		if fill != nil {
+			fill.Volume, fill.Dest, fill.LockRoot = realName, source, rc.StateDir
+			if backing == deploykit.VolumeBackingEncrypted {
+				out.encryptedSeeds = append(out.encryptedSeeds, *fill)
+			} else if e := fillVolume(*fill); e != nil {
+				return nil, fmt.Errorf("mount %q: %w", key, e)
 			}
 		}
 
@@ -487,6 +470,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 		RuntimeDir:         runtimeDir,
 		StateDir:           stateDir,
 		SELinux:            deploykit.HostSELinuxEnabled(),
+		BoxImage:           localBoxImage(seedEngine(seed)),
 		PullEnv: deploykit.PullEnv{
 			// A `pull:` row's `command` arm (and its `unless:` guard) runs on the host, under the
 			// row's own timeout; url rows use the SDK's FetchURL and source rows its
