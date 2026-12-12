@@ -149,7 +149,7 @@ func TestResolveDeployMountsForConfig_LayersPlacements(t *testing.T) {
 	uf.SetBox("outer", spec.BoxConfig{})
 	host := filepath.Join(t.TempDir(), "vault-src")
 
-	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "/home/user", true, map[string]spec.Mount{"vault": {Type: "bind", Host: spec.HostPath(host)}})
+	got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "/home/user", true, map[string]spec.Mount{"vault": {Type: "bind", Host: spec.HostPath(host)}}, nil)
 	if err != nil {
 		t.Fatalf("resolveDeployMountsForConfig: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestResolveDeployMountsForConfig_LayersPlacements(t *testing.T) {
 		t.Fatalf("a render-only resolve created the bind source %s", host)
 	}
 
-	none, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "/home/user", true, nil)
+	none, err := resolveDeployMountsForConfig(context.Background(), nil, nil, uf, "outer", "", "/home/user", true, nil, nil)
 	if err != nil {
 		t.Fatalf("resolveDeployMountsForConfig without placements: %v", err)
 	}

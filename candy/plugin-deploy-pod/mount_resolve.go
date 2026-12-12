@@ -47,6 +47,55 @@ import (
 	"github.com/opencharly/spec/storeroot"
 )
 
+// boxSeed names the box whose content fills a mount's empty volume: the engine that runs the
+// one-shot copy, the image, and its metadata (the pod user's mapping).
+type boxSeed struct {
+	Engine   string
+	ImageRef string
+	Meta     *spec.BoxMetadata
+}
+
+// mountSeed is one fill of a volume: the box's content at Target into the storage at Source.
+type mountSeed struct {
+	Target string
+	Source string
+}
+
+// seedBoxPath is the sdk's one copy of a box's content into a host directory; a package variable
+// so a test can record the call.
+var seedBoxPath = deploykit.SeedBoxPath
+
+// fill starts an empty volume as the box's own content at the mount's guest path (D-VOL-7): once,
+// because a directory that holds anything is not empty, and the box's content never lands beside
+// what an operator or an earlier run put there.
+func (b *boxSeed) fill(s mountSeed) error {
+	entries, err := os.ReadDir(s.Source)
+	if err != nil {
+		return fmt.Errorf("reading %s: %w", s.Source, err)
+	}
+	if len(entries) > 0 {
+		return nil
+	}
+	if err := seedBoxPath(b.Engine, b.ImageRef, b.Meta, s.Target, s.Source); err != nil {
+		return fmt.Errorf("starting the volume at %s as the box's content at %s: %w", s.Source, s.Target, err)
+	}
+	return nil
+}
+
+// seedEncrypted fills the encrypted-backed mounts whose plaintext directory is mounted: the
+// caller runs the encrypted-volume plan first.
+func (d *deployMounts) seedEncrypted(b *boxSeed) error {
+	if d == nil || b == nil {
+		return nil
+	}
+	for _, s := range d.encryptedSeeds {
+		if err := b.fill(s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // deployMounts is a deployment's `mount:` map resolved: the rendered engine mount values, the
 // writer leases it holds, and the fills it awaits before the container starts.
 type deployMounts struct {
@@ -59,6 +108,9 @@ type deployMounts struct {
 	// ownedSources are every storage the realized volumes of the map can have (the engine volume,
 	// the data directory, the encrypted plaintext), whichever backing the entry names.
 	ownedSources []string
+	// encryptedSeeds are the encrypted-backed mounts whose box content is filled after the
+	// encrypted-volume plan has mounted their plaintext directory.
+	encryptedSeeds []mountSeed
 	// targets are the guest paths the map's mounts render at, expanded to absolute paths: the
 	// guest paths no other surface may mount.
 	targets []string
@@ -163,6 +215,9 @@ type mountResolveContext struct {
 	// no writer lease, starts no fill and creates no directory. A unit regeneration needs the text
 	// a unit carries, not the volume's content.
 	RenderOnly bool
+	// Seed is the box a writable mount's empty volume starts as (D-VOL-7): its content at the
+	// mount's guest path. Nil fills nothing.
+	Seed *boxSeed
 	// SELinux is the host's SELinux state (deploykit.HostSELinuxEnabled in production).
 	SELinux bool
 	// PullEnv carries optional seams a fill needs beyond the local file system (a command arm's
@@ -277,6 +332,21 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 			out.leases = append(out.leases, lease)
 		}
 
+		// D-VOL-7: a writable volume with no other source starts as the box's content at the
+		// mount's guest path. The engine fills a new named volume itself; a bind source is filled
+		// here, an encrypted one once its plaintext is mounted. The box content comes first: a
+		// `pull:` row fills what is still missing.
+		if rc.Seed != nil && writable {
+			switch backing {
+			case deploykit.VolumeBackingBind:
+				if e := rc.Seed.fill(mountSeed{Target: target, Source: source}); e != nil {
+					return nil, fmt.Errorf("mount %q: %w", key, e)
+				}
+			case deploykit.VolumeBackingEncrypted:
+				out.encryptedSeeds = append(out.encryptedSeeds, mountSeed{Target: target, Source: source})
+			}
+		}
+
 		if len(mp.Pull) > 0 {
 			run, e := runMountPull(ctx, rc, key, realName, backing, source, target, mp.Pull)
 			if e != nil {
@@ -366,7 +436,7 @@ func effectiveLeaseMode(lease string) string {
 // `mount:` map, the box chain's declared mount points (from the caller's already-loaded unified
 // file, so no second project load), layers the command-line placements over that map per key
 // (DESIGN §14.5), and reads the D-STORE-1 roots, then resolves.
-func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance, home string, renderOnly bool, placements map[string]spec.Mount) (*deployMounts, error) {
+func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance, home string, renderOnly bool, placements map[string]spec.Mount, seed *boxSeed) (*deployMounts, error) {
 	mounts, err := loadProjectMounts(ctx, ex, box, instance)
 	if err != nil {
 		return nil, fmt.Errorf("resolving the project-declared mount map: %w", err)
@@ -396,6 +466,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	return resolveDeployMounts(ctx, mountResolveContext{
 		DeploymentIdentity: deploykit.DeploymentVolumeIdentity(box, instance),
 		RenderOnly:         renderOnly,
+		Seed:               seed,
 		Mounts:             mounts,
 		MountPoints:        mountPoints,
 		Home:               home,
