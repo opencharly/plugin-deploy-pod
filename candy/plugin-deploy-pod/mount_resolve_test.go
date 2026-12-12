@@ -45,19 +45,20 @@ func (f mountResolveFixture) ctx(mounts map[string]spec.Mount, mps map[string]sp
 }
 
 // TestResolveDeployMounts_RendersRealizedNameAndLabel is the primary behaviour: a map entry
-// realizes the node's D-VOL-3 name, renders with the SELinux label the lease mode selects (D-VOL-6,
-// `shared` is the schema default so `:z`; an explicit `exclusive` is private `:Z`) and the read-only
+// realizes the node's D-VOL-3 name, renders with the SELinux label the lease mode selects (D-VOL-6:
+// `exclusive`, the schema default, is private `:Z`; a declared `shared` is `:z`), stores it at the
+// default `bind` backing unless the mount names another (D-VOL-3), and the read-only
 // the backing enforces. The assertions are the exact `-v` values the engine and quadlet receive, so
 // a wrong realized name, a missing label, or a lost read-only flag turns the test red.
 func TestResolveDeployMounts_RendersRealizedNameAndLabel(t *testing.T) {
 	f := newMountResolveFixture(t)
 	ro := false
 	mounts := map[string]spec.Mount{
-		"db":      {Path: "/var/lib/db"},                    // implicit inner node, default volume, shared
-		"cache":   {Path: "/cache", Writable: &ro},          // read-only
+		"db":      {Path: "/var/lib/db"},                    // implicit inner node, default bind, shared lease
+		"cache":   {Path: "/cache", Writable: &ro},          // read-only, default exclusive lease
 		"logs":    {Path: "/logs", Type: "bind"},            // bind backing -> data dir
-		"models":  {Path: "/models", Name: "shared-models"}, // top-level node
-		"private": {Path: "/private"},                       // exclusive lease -> private :Z
+		"models":  {Path: "/models", Name: "shared-models"}, // generated top-level node, default bind
+		"private": {Path: "/private", Type: "volume"},       // engine volume, exclusive lease -> :Z
 	}
 	mps := map[string]spec.MountPoint{
 		"private": {Lease: deploykit.VolumeLeaseExclusive},
@@ -70,11 +71,11 @@ func TestResolveDeployMounts_RendersRealizedNameAndLabel(t *testing.T) {
 	defer got.release()
 
 	want := map[string]bool{
-		"charly-app--db:/var/lib/db:z":                                true,
-		"charly-app--cache:/cache:z,ro":                               true,
-		filepath.Join(f.dataHome, "volume", "app--logs") + ":/logs:z": true,
-		"charly-shared-models:/models:z":                              true,
-		"charly-app--private:/private:Z":                              true,
+		filepath.Join(f.dataHome, "volume", "app--db") + ":/var/lib/db:z":   true,
+		filepath.Join(f.dataHome, "volume", "app--cache") + ":/cache:Z,ro":  true,
+		filepath.Join(f.dataHome, "volume", "app--logs") + ":/logs:Z":       true,
+		filepath.Join(f.dataHome, "volume", "shared-models") + ":/models:Z": true,
+		"charly-app--private:/private:Z":                                    true,
 	}
 	for _, arg := range got.args {
 		if !want[arg] {
@@ -95,8 +96,8 @@ func TestResolveDeployMounts_RendersRealizedNameAndLabel(t *testing.T) {
 		t.Fatalf("resolveDeployMounts(no selinux): %v", err)
 	}
 	defer noLabel.release()
-	if len(noLabel.args) != 1 || noLabel.args[0] != "charly-app--db:/var/lib/db" {
-		t.Errorf("no-selinux render = %v, want [charly-app--db:/var/lib/db]", noLabel.args)
+	if want := filepath.Join(f.dataHome, "volume", "app--db") + ":/var/lib/db"; len(noLabel.args) != 1 || noLabel.args[0] != want {
+		t.Errorf("no-selinux render = %v, want [%s]", noLabel.args, want)
 	}
 }
 
@@ -299,7 +300,7 @@ func TestResolveDeployMounts_RenderOnly(t *testing.T) {
 	if len(got.leases) != 0 || len(got.pulls) != 0 {
 		t.Errorf("render-only held %d lease(s) and %d fill(s), want none", len(got.leases), len(got.pulls))
 	}
-	if _, err := os.Stat(filepath.Join(f.dataHome, "volume")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(f.dataHome, "volume", "other--dir")); !os.IsNotExist(err) {
 		t.Errorf("render-only created the bind source (stat err = %v), want no directory", err)
 	}
 }
@@ -343,14 +344,17 @@ func TestResolveDeployMounts_UnknownBackingRefused(t *testing.T) {
 }
 
 func TestEffectiveLeaseMode(t *testing.T) {
-	if got := effectiveLeaseMode(""); got != deploykit.VolumeLeaseShared {
-		t.Errorf("empty lease = %q, want shared", got)
+	if got := effectiveLeaseMode(""); got != deploykit.VolumeLeaseExclusive {
+		t.Errorf("empty lease = %q, want the schema default exclusive", got)
 	}
 	if got := effectiveLeaseMode(deploykit.VolumeLeaseExclusive); got != deploykit.VolumeLeaseExclusive {
 		t.Errorf("exclusive lease = %q", got)
 	}
-	if got := effectiveLeaseMode("bogus"); got != deploykit.VolumeLeaseShared {
-		t.Errorf("unknown lease = %q, want the shared default", got)
+	if got := effectiveLeaseMode(deploykit.VolumeLeaseShared); got != deploykit.VolumeLeaseShared {
+		t.Errorf("shared lease = %q, want shared", got)
+	}
+	if got := effectiveLeaseMode("bogus"); got != deploykit.VolumeLeaseExclusive {
+		t.Errorf("unknown lease = %q, want the schema default exclusive", got)
 	}
 }
 

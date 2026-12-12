@@ -225,6 +225,8 @@ type mountResolveContext struct {
 	PullEnv deploykit.PullEnv
 	// Volumes are the load's written top-level volume nodes, by name.
 	Volumes map[string]spec.VolumeFields
+	// Box is the deployment's box, which declares the mount points; a refusal names it (D-VAL-18).
+	Box string
 }
 
 // resolveDeployMounts resolves a deployment's `mount:` map into rendered mount values, held
@@ -249,7 +251,7 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 
 	for _, key := range keys {
 		mount := rc.Mounts[key]
-		mount, mp, e := applyVolumeNode(mount, rc.MountPoints[key], rc.Volumes)
+		mount, mp, e := applyVolumeNode(mount, rc.MountPoints[key], rc.Volumes, rc.Box)
 		if e != nil {
 			return nil, fmt.Errorf("mount %q: %w", key, e)
 		}
@@ -266,7 +268,7 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		out.ownedSources = append(out.ownedSources, storage.EngineVolume, storage.DataDir, storage.EncryptedPlainDir)
 		backing := mount.Type
 		if backing == "" {
-			backing = deploykit.VolumeBackingNamed
+			backing = deploykit.DefaultVolumeBacking
 		}
 		// An encrypted-backed mount renders its plaintext directory; the gocryptfs cipher is
 		// mounted there by the encrypted-volume plan (enc_tunnel_resolve.go) before the
@@ -426,15 +428,15 @@ func pullGap(backing string) string {
 	return "a named engine volume's host root is not exposed by the SDK"
 }
 
-// effectiveLeaseMode is the volume's lease mode: `exclusive` when declared, else the schema default
-// `shared`. The mount point's `lease` is the candy's contract for the mount (D-VOL-1); without a
-// resolved top-level volume node carrying `#VolumeFields.lease`, it is the lease mode a writer
-// takes here.
+// effectiveLeaseMode is the lease mode a writer takes: the mount point's declared `lease`, else the
+// schema default deploykit.DefaultVolumeLease (`exclusive`). The mount point's `lease` is the
+// candy's contract for the mount (D-VOL-1); a volume node may only tighten it (D-VOL-6).
 func effectiveLeaseMode(lease string) string {
-	if lease == deploykit.VolumeLeaseExclusive {
-		return deploykit.VolumeLeaseExclusive
+	switch lease {
+	case deploykit.VolumeLeaseShared, deploykit.VolumeLeaseExclusive:
+		return lease
 	}
-	return deploykit.VolumeLeaseShared
+	return deploykit.DefaultVolumeLease
 }
 
 // resolveDeployMountsForConfig is the production entry: it reads the deployment's project-authored
@@ -474,6 +476,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	}
 	return resolveDeployMounts(ctx, mountResolveContext{
 		DeploymentIdentity: deploykit.DeploymentVolumeIdentity(box, instance),
+		Box:                box,
 		RenderOnly:         renderOnly,
 		Seed:               seed,
 		Mounts:             mounts,

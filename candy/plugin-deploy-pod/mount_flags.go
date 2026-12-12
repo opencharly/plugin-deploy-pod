@@ -78,12 +78,13 @@ func mountPlacements(volumeFlag, bind, encrypt []string, box string) (map[string
 	return out, nil
 }
 
-// parseMountPlacement reads one `name[:type[:host]]` placement. The type is `volume` (the
-// default), `bind` or `encrypted` (`encrypt` is its short spelling); anything else is refused
-// here, with the words the engine accepts, rather than reaching the mount resolver.
+// parseMountPlacement reads one `name[:type[:host]]` placement. The type is `bind`, `volume` or
+// `encrypted` (`encrypt` is its short spelling); a placement that names none leaves it unwritten, so
+// the schema default (deploykit.DefaultVolumeBacking) applies. Any other word is refused here, with
+// the words the engine accepts, rather than reaching the mount resolver.
 func parseMountPlacement(entry string) (string, spec.Mount, error) {
 	parts := strings.SplitN(entry, ":", 3)
-	m := spec.Mount{Type: deploykit.VolumeBackingNamed}
+	m := spec.Mount{}
 	if len(parts) >= 2 && parts[1] != "" {
 		m.Type = parts[1]
 	}
@@ -91,7 +92,7 @@ func parseMountPlacement(entry string) (string, spec.Mount, error) {
 		m.Type = deploykit.VolumeBackingEncrypted
 	}
 	switch m.Type {
-	case deploykit.VolumeBackingNamed, deploykit.VolumeBackingBind, deploykit.VolumeBackingEncrypted:
+	case "", deploykit.VolumeBackingNamed, deploykit.VolumeBackingBind, deploykit.VolumeBackingEncrypted:
 	default:
 		return "", spec.Mount{}, fmt.Errorf("placement %q: type %q is not one of volume, bind, encrypted", entry, m.Type)
 	}

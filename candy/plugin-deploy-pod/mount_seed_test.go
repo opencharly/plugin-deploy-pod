@@ -77,7 +77,7 @@ func TestResolveDeployMounts_NoFillWhereTheEngineOrTheModeOwnsIt(t *testing.T) {
 	r := recordSeeds(t)
 	ro := false
 	rc := seedCtx(f, map[string]spec.Mount{
-		"named":  {Path: "/n"},
+		"named":  {Path: "/n", Type: "volume"},
 		"reader": {Path: "/r", Type: "bind", Writable: &ro},
 	})
 	got, err := resolveDeployMounts(context.Background(), rc)

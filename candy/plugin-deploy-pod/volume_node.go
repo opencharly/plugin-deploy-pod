@@ -30,8 +30,10 @@ func volumeNodes(uf *spec.UnifiedFile) (map[string]spec.VolumeFields, error) {
 
 // applyVolumeNode gives a `name` mount its node's backing and host path, and the stricter of the
 // node's and the mount point's lease. A node field this resolver does not realize is refused, never
-// ignored: an ignored `encrypted` backing would write the bytes in the clear.
-func applyVolumeNode(mount spec.Mount, point spec.MountPoint, nodes map[string]spec.VolumeFields) (spec.Mount, spec.MountPoint, error) {
+// ignored: an ignored `encrypted` backing would write the bytes in the clear. A node whose `lease:
+// shared` meets a mount point that declares `exclusive` is refused too, naming the node and the box
+// (D-VAL-18): a node only tightens a lease, never loosens it (D-VOL-6).
+func applyVolumeNode(mount spec.Mount, point spec.MountPoint, nodes map[string]spec.VolumeFields, box string) (spec.Mount, spec.MountPoint, error) {
 	name, _ := mount.Name.(string)
 	node, written := nodes[name]
 	if !written {
@@ -52,6 +54,9 @@ func applyVolumeNode(mount spec.Mount, point spec.MountPoint, nodes map[string]s
 	}
 	if unsupported != "" {
 		return mount, point, fmt.Errorf("volume node %q: %s is not supported by the pod mount resolver", name, unsupported)
+	}
+	if node.Lease == deploykit.VolumeLeaseShared && effectiveLeaseMode(point.Lease) == deploykit.VolumeLeaseExclusive {
+		return mount, point, fmt.Errorf("volume node %q: lease: shared loosens the exclusive lease box %q declares for this mount point; a volume node only tightens a lease (D-VOL-6)", name, box)
 	}
 	mount.Type, mount.Host = node.Type, node.Host
 	if node.Lease == deploykit.VolumeLeaseExclusive {
