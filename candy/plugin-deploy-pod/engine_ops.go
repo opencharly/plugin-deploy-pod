@@ -19,7 +19,7 @@ import (
 // systemd-unit supervision file. The pod no longer composes a podman-shaped argv itself:
 // the capability table supplies the binary, the keep-id/userns fact, the GPU flag style and
 // the runtime handlers, and the spec body decides the argv shape. It is the SAME body the
-// compiled-in engine providers and the out-of-tree plugin-nerdctl serve
+// compiled-in engine providers and the out-of-tree plugin-containerd serve
 // (container.InvokeEngineOp), so there is one engine implementation and many placements (R2).
 
 // podEngineRun is the pod-side input to the engine `start_plan` op. Every field is resolved
