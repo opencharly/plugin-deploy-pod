@@ -19,9 +19,11 @@ package deploypod
 // The rendered values (`source:target[:opts]`) are the body of a podman `-v` / quadlet `Volume=`,
 // so they ride the ONE existing extra-mount channel (`spec.SecurityConfig.Mounts`), which both the
 // engine `start_plan` argv (engine_ops.go) and `GenerateQuadlet` already render. One insertion thus
-// covers direct, quadlet and systemd-unit. The deployment's volumes are this `mount:` map; the
-// config writer's other volume sources are the CLI flags, the CHARLY_VOLUMES_<BOX> env var and the
-// per-host overlay it persisted — the project-authored `volume:` map is refused at load.
+// covers direct, quadlet and systemd-unit. The deployment's volumes are this `mount:` map, with the
+// command-line placements (the `--volume`/`--bind`/`--encrypt` flags and CHARLY_VOLUMES_<BOX>,
+// mount_flags.go) layered over it per key and the per-host document's own `mount:` entries merged
+// into it by the loader; the project-authored `volume:` map is refused at load, and the per-host
+// record's `volume:` list places the label volumes the map does not render.
 
 import (
 	"bytes"
@@ -57,6 +59,9 @@ type deployMounts struct {
 	// ownedSources are every storage the realized volumes of the map can have (the engine volume,
 	// the data directory, the encrypted plaintext), whichever backing the entry names.
 	ownedSources []string
+	// targets are the guest paths the map's mounts render at, expanded to absolute paths: the
+	// guest paths no other surface may mount.
+	targets []string
 }
 
 // release drops every held lease. A nil/empty deployMounts is safe.
@@ -112,6 +117,24 @@ func withoutRendered(mounts []string, d *deployMounts) []string {
 			continue
 		}
 		kept = append(kept, m)
+	}
+	return kept
+}
+
+// withoutMountedPaths returns the image label's volumes without the ones whose guest path the
+// deployment's `mount:` map renders: a path has one mount, and where the map names it the map is
+// the surface. The label's own path may be spelled `~/`, so it is expanded with the box user's
+// home before it is compared with the rendered (already expanded) targets.
+func withoutMountedPaths(labelVolumes []spec.VolumeMount, d *deployMounts, home string) []spec.VolumeMount {
+	if d == nil || len(d.targets) == 0 {
+		return labelVolumes
+	}
+	var kept []spec.VolumeMount
+	for _, lv := range labelVolumes {
+		if slices.Contains(d.targets, deploykit.ExpandGuestPath(lv.ContainerPath, home)) {
+			continue
+		}
+		kept = append(kept, lv)
 	}
 	return kept
 }
@@ -203,6 +226,7 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		if !strings.HasPrefix(target, "/") {
 			return nil, fmt.Errorf("mount %q: the guest path %q is not absolute after #GuestPath expansion (the `~/` form needs the box user's home, the image's ai.opencharly.home, and a variable is never a guest path); refusing to render it", key, target)
 		}
+		out.targets = append(out.targets, target)
 		source, e := mountSource(mount, storage, backing)
 		if e != nil {
 			return nil, fmt.Errorf("mount %q: %w", key, e)
@@ -340,12 +364,14 @@ func effectiveLeaseMode(lease string) string {
 
 // resolveDeployMountsForConfig is the production entry: it reads the deployment's project-authored
 // `mount:` map, the box chain's declared mount points (from the caller's already-loaded unified
-// file, so no second project load), and the D-STORE-1 roots, then resolves.
-func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance, home string, renderOnly bool) (*deployMounts, error) {
+// file, so no second project load), layers the command-line placements over that map per key
+// (DESIGN §14.5), and reads the D-STORE-1 roots, then resolves.
+func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance, home string, renderOnly bool, placements map[string]spec.Mount) (*deployMounts, error) {
 	mounts, err := loadProjectMounts(ctx, ex, box, instance)
 	if err != nil {
 		return nil, fmt.Errorf("resolving the project-declared mount map: %w", err)
 	}
+	mounts = layerMountPlacements(mounts, placements)
 	if len(mounts) == 0 {
 		return &deployMounts{}, nil
 	}

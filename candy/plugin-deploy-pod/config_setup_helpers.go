@@ -220,83 +220,6 @@ func warnMissingMCPRequires(boxName string, requires []spec.EnvDependency, mcpSe
 	}
 }
 
-// parseVolumeFlags mirrors the former BoxConfigSetupCmd.parseVolumeFlags.
-func parseVolumeFlags(c *spec.PodConfigSetupRequest) []spec.DeployVolume {
-	var configs []spec.DeployVolume
-	seen := make(map[string]bool)
-	for _, v := range c.VolumeFlag {
-		parts := strings.SplitN(v, ":", 3)
-		dv := spec.DeployVolume{Name: parts[0]}
-		if len(parts) >= 2 {
-			dv.Type = parts[1]
-		}
-		if len(parts) >= 3 {
-			dv.Host = parts[2]
-		}
-		if dv.Type == "" {
-			dv.Type = "volume"
-		}
-		if dv.Type == "encrypt" {
-			dv.Type = "encrypted"
-		}
-		if !seen[dv.Name] {
-			configs = append(configs, dv)
-			seen[dv.Name] = true
-		}
-	}
-	for _, b := range c.Bind {
-		if seen[b] || seen[strings.SplitN(b, "=", 2)[0]] {
-			continue
-		}
-		if before, after, ok := strings.Cut(b, "="); ok {
-			configs = append(configs, spec.DeployVolume{Name: before, Type: "bind", Host: after})
-			seen[before] = true
-		} else {
-			configs = append(configs, spec.DeployVolume{Name: b, Type: "bind"})
-			seen[b] = true
-		}
-	}
-	for _, e := range c.Encrypt {
-		if !seen[e] {
-			configs = append(configs, spec.DeployVolume{Name: e, Type: "encrypted"})
-			seen[e] = true
-		}
-	}
-	return configs
-}
-
-// parseVolumeEnv mirrors the former charly-core function of the same name — pure env-var read.
-func parseVolumeEnv(boxName string) []spec.DeployVolume {
-	envVarName := "CHARLY_VOLUMES_" + strings.ToUpper(strings.ReplaceAll(boxName, "-", "_"))
-	envVal := os.Getenv(envVarName)
-	if envVal == "" {
-		return nil
-	}
-	var configs []spec.DeployVolume
-	for entry := range strings.SplitSeq(envVal, ",") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		parts := strings.SplitN(entry, ":", 3)
-		dv := spec.DeployVolume{Name: parts[0]}
-		if len(parts) >= 2 {
-			dv.Type = parts[1]
-		}
-		if len(parts) >= 3 {
-			dv.Host = parts[2]
-		}
-		if dv.Type == "" {
-			dv.Type = "volume"
-		}
-		if dv.Type == "encrypt" {
-			dv.Type = "encrypted"
-		}
-		configs = append(configs, dv)
-	}
-	return configs
-}
-
 // persistResourceCaps mirrors the former BoxConfigSetupCmd.persistResourceCaps: mutates the
 // (already plugin-loaded) dc in place and re-saves it via the save-deploy seam iff any resource
 // flag was set.
@@ -417,23 +340,12 @@ func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deplo
 	return realized, nil
 }
 
-// resolveDeployVolumes returns the deployVolumes list Setup applies for this run: the
-// CLI --volume/--bind/--encrypt flags, else the CHARLY_VOLUMES_<BOX> env var, else the per-host
-// overlay's persisted Volume entry. The deployment's own volumes are its `mount:` map
-// (mount_resolve.go), and the project-authored `volume:` map is refused at load, so it is not a
-// source here.
+// resolveDeployVolumes returns the per-host record's `volume:` placements of the label volumes,
+// the list the label chain applies for this run. The placement flags and CHARLY_VOLUMES_<BOX>
+// are not a source here: they are the command-line layer of the deployment's `mount:` map
+// (mountPlacements). The project-authored `volume:` map is refused at load, so it is not a
+// source either.
 func resolveDeployVolumes(c *spec.PodConfigSetupRequest, dc **deploykit.DeployConfig) ([]spec.DeployVolume, error) {
-	deployVolumes := parseVolumeFlags(c)
-	if len(deployVolumes) == 0 {
-		deployVolumes = parseVolumeEnv(c.Box)
-	}
-	if len(deployVolumes) > 0 {
-		return deployVolumes, nil
-	}
-	// The per-host overlay's Volume entry is the last source: it carries what a prior config
-	// persisted (a --volume flag's result). The project-authored `volume:` map is NOT read here:
-	// the cutover's schema rejects it (a load refusal, not a silent empty), so its arm is gone;
-	// the deploy's volumes are the `mount:` map (mount_resolve.go).
 	if *dc != nil {
 		if overlay, ok := (*dc).Deploy[spec.DeployKey(c.Box, c.Instance)]; ok {
 			return overlay.Volume, nil
@@ -793,12 +705,6 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			deployVolumes = overlay.Volume
 			deploySidecarsRaw = overlay.Sidecar
 		}
-		volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, boxName, instance, meta.Volume, deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: invalid volume placement for %s, skipping quadlet update: %v\n", key, err)
-			continue
-		}
-
 		// The deployment's `mount:` map, rendered the way `charly config` renders it (without the
 		// lease and the fill, which belong to a start): its values and its encrypted directories
 		// reach the regenerated unit, so the unit keeps its mount command and its mountpoint gate.
@@ -807,12 +713,20 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			fmt.Fprintf(os.Stderr, "Warning: loading the project for %s failed (%v); its mount box chain sees no project entries.\n", key, ufErr)
 			uf = nil
 		}
-		rendered, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, boxName, instance, meta.Home, true)
+		rendered, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, boxName, instance, meta.Home, true, nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: invalid mount: map for %s, skipping quadlet update: %v\n", key, err)
 			continue
 		}
 		meta.Security.Mounts = append(withoutRendered(meta.Security.Mounts, rendered), rendered.args...)
+
+		// The label's volumes beside the map: a guest path has one mount, so a label volume at a path
+		// the map renders is left to the map, exactly as `charly config` leaves it.
+		volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, boxName, instance, withoutMountedPaths(meta.Volume, rendered, meta.Home), deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: invalid volume placement for %s, skipping quadlet update: %v\n", key, err)
+			continue
+		}
 
 		var quadletEnvFile string
 		if overlay, ok := dc.Deploy[key]; ok && overlay.EnvFile != "" {
