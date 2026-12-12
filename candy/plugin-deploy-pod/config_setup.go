@@ -600,6 +600,9 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	deploySaveState(ctx, ex, c.Box, c.Instance, saveInput)
 
 	if rt.RunMode == "direct" {
+		// The launch takes the leases for the container's lifetime, so this config lets go of
+		// its own first.
+		mounts.release()
 		return runConfigDirect(rt, sel, qcfg, bindMounts, resolvedSidecars, tunnelCfg)
 	}
 
