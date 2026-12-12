@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/opencharly/sdk"
@@ -44,10 +45,8 @@ func writeLeaseUnit(cfg deploykit.QuadletConfig) (string, error) {
 		return "", err
 	}
 	if len(cfg.LeaseLocks) == 0 {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return "", fmt.Errorf("removing %s: %w", path, err)
-		}
-		return "", nil
+		_, err := removeLeaseUnit(container)
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", fmt.Errorf("creating the systemd user directory: %w", err)
@@ -57,6 +56,32 @@ func writeLeaseUnit(cfg deploykit.QuadletConfig) (string, error) {
 		return "", fmt.Errorf("writing the volume lease unit: %w", err)
 	}
 	return path, nil
+}
+
+// removeLeaseUnit deletes the holder unit of a container unit, reporting whether there was one.
+func removeLeaseUnit(container string) (bool, error) {
+	path, err := leaseUnitPath(container)
+	if err != nil {
+		return false, err
+	}
+	if err := os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("removing %s: %w", path, err)
+	}
+	return true, nil
+}
+
+// dropLeaseUnit removes a torn-down deployment's holder unit and tells systemd it is gone.
+func dropLeaseUnit(container string) error {
+	removed, err := removeLeaseUnit(container)
+	if err != nil || !removed {
+		return err
+	}
+	if out, err := exec.Command("systemctl", "--user", "daemon-reload").CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl daemon-reload after removing the lease unit of %s: %w: %s", container, err, out)
+	}
+	return nil
 }
 
 // leaseStartPlan prepares the start of a configured deployment: where it leases volumes, the mounts
