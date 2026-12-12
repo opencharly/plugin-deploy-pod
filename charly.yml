@@ -875,6 +875,7 @@ mount-fill-boxed:
 
 pod-mount-from:
     pod:
+        description: the deployment that mounts the cloned and the box-filled volume
         image: mount-fill-image
         disposable: true
         mount:
