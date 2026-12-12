@@ -84,14 +84,8 @@ github.com/moby/sys/userns v0.2.1 h1:4OvdM7BcPkASbuouHsbW3aeMJSFlYDldBRnXVZhaRk8
 github.com/moby/sys/userns v0.2.1/go.mod h1:IHUYgu/kao6N8YZlp9Cf444ySSvCmDlmzUcYfDHOl28=
 github.com/oklog/run v1.1.0 h1:GEenZ1cK0+q0+wsJew9qUg/DyD8k3JzYsZAi5gYi2mA=
 github.com/oklog/run v1.1.0/go.mod h1:sVPdnTZT1zYwAJeCMu2Th4T21pA3FPOQRfWjQlk7DVU=
-github.com/opencharly/sdk v0.2026346.154 h1:mbWRSJKSrXhqH/6XAqQzjgOEOgFr1iXJwMSPo1x3zUU=
-github.com/opencharly/sdk v0.2026346.154/go.mod h1:11Tj2RvSTALe/BwgSfkziayyK79HY4VeFmMXrl0GDTY=
-github.com/opencharly/sdk v0.2026346.515 h1:Ro7HVa4tespD3/bY/HrmRUTpKPB/+ZHj5KkFnhk2WQI=
-github.com/opencharly/sdk v0.2026346.515/go.mod h1:11Tj2RvSTALe/BwgSfkziayyK79HY4VeFmMXrl0GDTY=
-github.com/opencharly/sdk v0.2026346.1107 h1:ncR3HJwWTnB3/mAEiehdcXBlQskxE5koijs2PGOvbfQ=
-github.com/opencharly/sdk v0.2026346.1107/go.mod h1:syOeHwh48rgfw/kiBF4PTBc6jhXdX08zmjBzzsdhiz4=
-github.com/opencharly/spec v0.2026346.121 h1:xJwqs5miHYxAWh7fjvQtzZDoOITsNg64t448fZOoJ7g=
-github.com/opencharly/spec v0.2026346.121/go.mod h1:VrjzjP2glMbDwP4JNm50OV0MraHFZnFKTl+bVlouoso=
+github.com/opencharly/sdk v0.2026346.1523 h1:Vl+WJ1Hr04t2Fm3FFQO8cP2TtPerkBqluejNBhYPEJc=
+github.com/opencharly/sdk v0.2026346.1523/go.mod h1:syOeHwh48rgfw/kiBF4PTBc6jhXdX08zmjBzzsdhiz4=
 github.com/opencharly/spec v0.2026346.1019 h1:e5vVto4q68ng1f/QODagE8v1IrqKcGtxcb7MUIz5e4g=
 github.com/opencharly/spec v0.2026346.1019/go.mod h1:VrjzjP2glMbDwP4JNm50OV0MraHFZnFKTl+bVlouoso=
 github.com/opencontainers/go-digest v1.0.0 h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=
