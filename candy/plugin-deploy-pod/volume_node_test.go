@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/spec/spec"
 )
@@ -98,5 +99,38 @@ func TestApplyVolumeNode_RefusesALooseningLease(t *testing.T) {
 	}
 	if _, _, err := applyVolumeNode(spec.Mount{Name: "db"}, spec.MountPoint{Lease: deploykit.VolumeLeaseShared}, nodes, "db-box"); err != nil {
 		t.Errorf("shared node over a shared mount point: %v", err)
+	}
+}
+
+// TestResolveDeployMountsForConfig_LocalDocumentNodes: a volume node written in the local document
+// places the mount, and wins over the project's node of the same name.
+func TestResolveDeployMountsForConfig_LocalDocumentNodes(t *testing.T) {
+	host := t.TempDir()
+	project := volumeNodeFile(t, "data", `{"type":"bind","host":"`+host+`"}`)
+	project.SetBox("app", spec.BoxConfig{})
+	saved, savedMounts := hostVolumeNodes, loadProjectMounts
+	t.Cleanup(func() { hostVolumeNodes, loadProjectMounts = saved, savedMounts })
+	loadProjectMounts = func(context.Context, *sdk.Executor, string, string) (map[string]spec.Mount, error) {
+		return nil, nil
+	}
+	mount := map[string]spec.Mount{"m": {Path: "/data", Name: "data"}}
+	for _, tc := range []struct {
+		local map[string]spec.VolumeFields
+		want  string
+	}{
+		{nil, host + ":/data"},
+		{map[string]spec.VolumeFields{"data": {Type: deploykit.VolumeBackingNamed}}, "charly-data:/data"},
+	} {
+		hostVolumeNodes = func(context.Context, *sdk.Executor) (map[string]spec.VolumeFields, error) {
+			return tc.local, nil
+		}
+		got, err := resolveDeployMountsForConfig(context.Background(), nil, nil, project, "app", "", "", true, mount, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(got.args, tc.want) {
+			t.Errorf("local=%v: args = %v, want %q", tc.local != nil, got.args, tc.want)
+		}
+		got.release()
 	}
 }

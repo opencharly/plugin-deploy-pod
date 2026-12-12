@@ -458,7 +458,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 			return nil, err
 		}
 	}
-	volumes, err := volumeNodes(uf)
+	volumes, err := allVolumeNodes(ctx, ex, uf)
 	if err != nil {
 		return nil, err
 	}
