@@ -695,7 +695,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		}
 		// D-VOL-7: the plaintext of an encrypted mount is mounted at this step, so an empty volume
 		// starts as the box's content before the volumes are unmounted.
-		if err := mounts.seedEncrypted(seed); err != nil {
+		if err := mounts.seedEncrypted(); err != nil {
 			return err
 		}
 		if !c.KeepMounted {

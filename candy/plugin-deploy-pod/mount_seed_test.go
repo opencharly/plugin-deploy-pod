@@ -2,27 +2,28 @@ package deploypod
 
 import (
 	"context"
-	"os"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/spec/spec"
 )
 
-// seedRecorder replaces the sdk's copy of a box's content: it records each call and, like the real
-// copy, leaves content in the source so a later resolve finds the volume started.
+// seedRecorder replaces the sdk's volume fill and records each request.
 type seedRecorder struct {
-	calls [][2]string // {guest path, source}
+	fills []deploykit.VolumeFill
 }
 
 func recordSeeds(t *testing.T) *seedRecorder {
 	t.Helper()
 	r := &seedRecorder{}
-	orig := seedBoxPath
-	t.Cleanup(func() { seedBoxPath = orig })
-	seedBoxPath = func(_, _ string, _ *spec.BoxMetadata, guestPath, source string) error {
-		r.calls = append(r.calls, [2]string{guestPath, source})
-		return os.WriteFile(filepath.Join(source, "from-box"), []byte("box"), 0o644)
+	orig := fillVolume
+	t.Cleanup(func() { fillVolume = orig })
+	fillVolume = func(f deploykit.VolumeFill) error {
+		r.fills = append(r.fills, f)
+		return nil
 	}
 	return r
 }
@@ -33,40 +34,23 @@ func seedCtx(f mountResolveFixture, mounts map[string]spec.Mount) mountResolveCo
 	return rc
 }
 
-// D-VOL-7: an empty bind volume starts as the box's content at the mount's guest path, once.
+// D-VOL-7: a bind volume with no `from:` is filled from the box's content at the mount's guest
+// path, into its own storage, under its realized name.
 func TestResolveDeployMounts_BindSourceStartsAsBoxContent(t *testing.T) {
 	f := newMountResolveFixture(t)
 	r := recordSeeds(t)
-	rc := seedCtx(f, map[string]spec.Mount{"data": {Path: "/etc/skel", Type: "bind"}})
-	for i := 0; i < 2; i++ {
-		got, err := resolveDeployMounts(context.Background(), rc)
-		if err != nil {
-			t.Fatalf("resolve %d: %v", i, err)
-		}
-		got.release()
-	}
-	src := filepath.Join(f.dataHome, "volume", "app--data")
-	if len(r.calls) != 1 || r.calls[0] != [2]string{"/etc/skel", src} {
-		t.Fatalf("seed calls = %v, want one copy of /etc/skel into %s (the second resolve finds it filled)", r.calls, src)
-	}
-}
-
-// A bind source that already holds anything is the operator's: nothing lands beside it.
-func TestResolveDeployMounts_PopulatedBindSourceUntouched(t *testing.T) {
-	f := newMountResolveFixture(t)
-	r := recordSeeds(t)
-	host := t.TempDir()
-	if err := os.WriteFile(filepath.Join(host, "mine"), []byte("operator"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rc := seedCtx(f, map[string]spec.Mount{"data": {Path: "/etc/skel", Type: "bind", Host: spec.HostPath(host)}})
-	got, err := resolveDeployMounts(context.Background(), rc)
+	got, err := resolveDeployMounts(context.Background(), seedCtx(f, map[string]spec.Mount{"data": {Path: "/etc/skel", Type: "bind"}}))
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	defer got.release()
-	if len(r.calls) != 0 {
-		t.Fatalf("seed calls = %v, want none over a populated source", r.calls)
+	got.release()
+	src := filepath.Join(f.dataHome, "volume", "app--data")
+	if len(r.fills) != 1 {
+		t.Fatalf("fills = %v, want one", r.fills)
+	}
+	fill := r.fills[0]
+	if fill.BoxPath != "/etc/skel" || fill.Dest != src || fill.Volume != "app--data" || fill.LockRoot == "" || fill.ImageRef != "example.invalid/box:1" {
+		t.Fatalf("fill = %+v, want /etc/skel of the box into %s", fill, src)
 	}
 }
 
@@ -80,56 +64,99 @@ func TestResolveDeployMounts_NoFillWhereTheEngineOrTheModeOwnsIt(t *testing.T) {
 		"named":  {Path: "/n", Type: "volume"},
 		"reader": {Path: "/r", Type: "bind", Writable: &ro},
 	})
+	renderOnly := seedCtx(f, map[string]spec.Mount{"data": {Path: "/d", Type: "bind"}})
+	renderOnly.RenderOnly = true
+	noBox := f.ctx(map[string]spec.Mount{"data": {Path: "/d", Type: "bind"}}, nil, false)
+	for _, c := range []mountResolveContext{rc, renderOnly, noBox} {
+		got, err := resolveDeployMounts(context.Background(), c)
+		if err != nil {
+			t.Fatalf("resolve: %v", err)
+		}
+		got.release()
+	}
+	if len(r.fills) != 0 {
+		t.Fatalf("fills = %v, want none for a named volume, a reader, a render-only run and a context with no box", r.fills)
+	}
+}
+
+// D-VOL-7: a node's `from:` names another volume node, whose storage is cloned, for a reader and
+// for an engine-backed destination too.
+func TestResolveDeployMounts_FromAnotherVolumeIsCloned(t *testing.T) {
+	f := newMountResolveFixture(t)
+	r := recordSeeds(t)
+	ro := false
+	rc := seedCtx(f, map[string]spec.Mount{
+		"a": {Path: "/a", Name: "copy"},
+		"b": {Path: "/b", Name: "engine-copy", Writable: &ro},
+	})
+	rc.Volumes = map[string]spec.VolumeFields{
+		"models":      {},
+		"copy":        {From: "models"},
+		"engine-copy": {From: "models", Type: "volume"},
+	}
 	got, err := resolveDeployMounts(context.Background(), rc)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	got.release()
-	renderOnly := seedCtx(f, map[string]spec.Mount{"data": {Path: "/d", Type: "bind"}})
-	renderOnly.RenderOnly = true
-	got, err = resolveDeployMounts(context.Background(), renderOnly)
+	source := filepath.Join(f.dataHome, "volume", "models")
+	if len(r.fills) != 2 {
+		t.Fatalf("fills = %+v, want two clones", r.fills)
+	}
+	for _, fill := range r.fills {
+		if fill.SourceVolume != source || fill.BoxPath != "" {
+			t.Errorf("fill = %+v, want a clone of %s", fill, source)
+		}
+	}
+	if r.fills[1].Dest != "charly-engine-copy" {
+		t.Errorf("engine destination = %q", r.fills[1].Dest)
+	}
+}
+
+// `from:` naming no volume node is a box, whose content at the guest path is copied; a name that
+// is neither is refused.
+func TestResolveDeployMounts_FromABoxOrRefused(t *testing.T) {
+	f := newMountResolveFixture(t)
+	r := recordSeeds(t)
+	rc := seedCtx(f, map[string]spec.Mount{"a": {Path: "/a", Name: "v"}})
+	rc.Volumes = map[string]spec.VolumeFields{"v": {From: "seedbox"}}
+	rc.BoxImage = func(box string) (string, *spec.BoxMetadata, error) {
+		return "example.invalid/" + box + ":2", &spec.BoxMetadata{UID: 1000, GID: 1000}, nil
+	}
+	got, err := resolveDeployMounts(context.Background(), rc)
 	if err != nil {
-		t.Fatalf("render-only resolve: %v", err)
+		t.Fatalf("resolve: %v", err)
 	}
 	got.release()
-	noBox := f.ctx(map[string]spec.Mount{"data": {Path: "/d", Type: "bind"}}, nil, false)
-	got, err = resolveDeployMounts(context.Background(), noBox)
-	if err != nil {
-		t.Fatalf("no-box resolve: %v", err)
+	if len(r.fills) != 1 || r.fills[0].ImageRef != "example.invalid/seedbox:2" || r.fills[0].BoxPath != "/a" {
+		t.Fatalf("fills = %+v, want /a of seedbox", r.fills)
 	}
-	got.release()
-	if len(r.calls) != 0 {
-		t.Fatalf("seed calls = %v, want none for a named volume, a reader, a render-only run and a context with no box", r.calls)
+	rc.BoxImage = func(string) (string, *spec.BoxMetadata, error) { return "", nil, errors.New("no local image") }
+	if _, err := resolveDeployMounts(context.Background(), rc); err == nil || !strings.Contains(err.Error(), `from: "seedbox"`) {
+		t.Fatalf("err = %v, want a refusal naming the from", err)
 	}
 }
 
 // An encrypted mount's plaintext is not mounted at resolve, so its fill waits for the caller to
-// run the encrypted-volume plan first; then an empty plaintext starts as the box's content and a
-// populated one is left alone.
+// run the encrypted-volume plan first.
 func TestResolveDeployMounts_EncryptedFillWaitsForTheMount(t *testing.T) {
 	f := newMountResolveFixture(t)
 	r := recordSeeds(t)
-	rc := seedCtx(f, map[string]spec.Mount{"s": {Path: "/s", Type: "encrypted"}})
-	got, err := resolveDeployMounts(context.Background(), rc)
+	got, err := resolveDeployMounts(context.Background(), seedCtx(f, map[string]spec.Mount{"s": {Path: "/s", Type: "encrypted"}}))
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	defer got.release()
-	if len(r.calls) != 0 {
-		t.Fatalf("seed calls at resolve = %v, want none before the plaintext is mounted", r.calls)
+	if len(r.fills) != 0 {
+		t.Fatalf("fills at resolve = %v, want none before the plaintext is mounted", r.fills)
 	}
-	if err := os.MkdirAll(got.encryptedSeeds[0].Source, 0o755); err != nil {
-		t.Fatal(err)
+	if err := got.seedEncrypted(); err != nil {
+		t.Fatalf("seedEncrypted: %v", err)
 	}
-	for i := 0; i < 2; i++ {
-		if err := got.seedEncrypted(rc.Seed); err != nil {
-			t.Fatalf("seedEncrypted %d: %v", i, err)
-		}
+	if len(r.fills) != 1 || r.fills[0].BoxPath != "/s" {
+		t.Fatalf("fills = %v, want one of /s into the plaintext", r.fills)
 	}
-	if len(r.calls) != 1 || r.calls[0][0] != "/s" {
-		t.Fatalf("seed calls = %v, want one copy of /s into the plaintext (the second pass finds it filled)", r.calls)
-	}
-	if err := (*deployMounts)(nil).seedEncrypted(rc.Seed); err != nil {
+	if err := (*deployMounts)(nil).seedEncrypted(); err != nil {
 		t.Fatalf("a nil resolve seeds nothing: %v", err)
 	}
 }
