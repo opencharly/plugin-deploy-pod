@@ -1,9 +1,10 @@
 package deploypod
 
-// config_setup_volume_test.go — the deploy-volume precedence chain that remains after the D-VOL
-// cutover: CLI --volume/--bind/--encrypt flags > the CHARLY_VOLUMES_<BOX> env var > the per-host
-// overlay's persisted Volume. The project-authored `volume:` map is NOT a source: the cutover's
-// schema refuses it at load, and the deployment's volumes are its `mount:` map (mount_resolve.go).
+// config_setup_volume_test.go — the `volume:` placements the label chain applies: the per-host
+// record's persisted `volume:` list. The placement flags and CHARLY_VOLUMES_<BOX> are not a source
+// (they are the command-line layer of the `mount:` map, mount_flags_test.go), and the
+// project-authored `volume:` map is refused at load (the deployment's volumes are its `mount:` map,
+// mount_resolve.go).
 
 import (
 	"testing"
@@ -21,29 +22,22 @@ func resolveVolumesForTest(t *testing.T, c *spec.PodConfigSetupRequest, dc *depl
 	return got
 }
 
-func TestResolveDeployVolumes_CLIFlagsWin(t *testing.T) {
-	t.Setenv("CHARLY_VOLUMES_VOL_PRECEDENCE", "envv")
-	got := resolveVolumesForTest(t, &spec.PodConfigSetupRequest{Box: "vol-precedence", VolumeFlag: []string{"flagd:bind:/tmp/flagd"}}, nil)
-	if len(got) != 1 || got[0].Name != "flagd" {
-		t.Fatalf("a --volume flag must win over the env var and the overlay; got %+v", got)
-	}
-}
-
-func TestResolveDeployVolumes_EnvWhenNoFlags(t *testing.T) {
-	t.Setenv("CHARLY_VOLUMES_VOL_PRECEDENCE", "envv")
-	got := resolveVolumesForTest(t, &spec.PodConfigSetupRequest{Box: "vol-precedence"}, nil)
-	if len(got) != 1 || got[0].Name != "envv" {
-		t.Fatalf("the CHARLY_VOLUMES_<BOX> env var is the second source; got %+v", got)
-	}
-}
-
-func TestResolveDeployVolumes_OverlayLast(t *testing.T) {
+func TestResolveDeployVolumes_OverlayIsTheSource(t *testing.T) {
 	dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{
 		spec.DeployKey("vol-precedence", ""): {Volume: []spec.DeployVolume{{Name: "overlayv"}}},
 	}}
 	got := resolveVolumesForTest(t, &spec.PodConfigSetupRequest{Box: "vol-precedence"}, dc)
 	if len(got) != 1 || got[0].Name != "overlayv" {
-		t.Fatalf("the per-host overlay's persisted Volume is the last source; got %+v", got)
+		t.Fatalf("the per-host overlay's persisted Volume is the only source; got %+v", got)
+	}
+}
+
+// A placement flag or CHARLY_VOLUMES_<BOX> does not reach the label chain: it is a mount-map layer.
+func TestResolveDeployVolumes_FlagsAreNotASource(t *testing.T) {
+	t.Setenv("CHARLY_VOLUMES_VOL_PRECEDENCE", "envv")
+	got := resolveVolumesForTest(t, &spec.PodConfigSetupRequest{Box: "vol-precedence", VolumeFlag: []string{"flagd:bind:/tmp/flagd"}, Bind: []string{"b"}, Encrypt: []string{"e"}}, nil)
+	if len(got) != 0 {
+		t.Fatalf("flags and the env var must not reach the label chain; got %+v", got)
 	}
 }
 

@@ -349,16 +349,8 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 
-	deployVolumes, err := resolveDeployVolumes(c, &dc)
+	placements, err := mountPlacements(c.VolumeFlag, c.Bind, c.Encrypt, c.Box)
 	if err != nil {
-		return err
-	}
-
-	volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, c.Box, c.Instance, meta.Volume, deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
-	if err != nil {
-		return err
-	}
-	if err := createDerivedBindDirs(deployVolumes, bindMounts); err != nil {
 		return err
 	}
 
@@ -366,9 +358,10 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// mapping, then leased (D-VOL-6) and filled (D-PULL-1) BEFORE the container starts. The rendered
 	// `source:target[:opts]` values ride Security.Mounts, the extra-mount channel both the engine
 	// `start_plan` argv and the quadlet renderer already emit — so one insertion covers direct,
-	// quadlet and systemd-unit. The volume sources beside it are the CLI flags, the
-	// CHARLY_VOLUMES_<BOX> env var and the per-host overlay. Leases release when
-	// runConfig returns; the fills complete here, before any start.
+	// quadlet and systemd-unit. The command-line layer over the map is the placement flags and
+	// CHARLY_VOLUMES_<BOX> (mountPlacements); the per-host document's own `mount:` entries merge
+	// into the map through the loader. Leases release when runConfig returns; the fills complete
+	// here, before any start.
 	//
 	// The unified file is loaded ONCE here and reused for the mounts' box chain and the secrets
 	// ensure below; the deploy's project-authored `mount:` map is a separate merged-tree read
@@ -384,7 +377,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		uf = nil
 		ufOK = false
 	}
-	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home, false)
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home, false, placements)
 	if err != nil {
 		return err
 	}
@@ -393,6 +386,21 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return fmt.Errorf("filling a mount's volume: %w", err)
 	}
 	security.Mounts = append(withoutRendered(security.Mounts, mounts), mounts.args...)
+
+	// The image label's volumes beside the map: a guest path has one mount, so a label volume at a
+	// path the map renders is left to the map. The per-host record's own `volume:` placements
+	// (resolveDeployVolumes) still place the label volumes the map does not name.
+	deployVolumes, err := resolveDeployVolumes(c, &dc)
+	if err != nil {
+		return err
+	}
+	volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, c.Box, c.Instance, withoutMountedPaths(meta.Volume, mounts, meta.Home), deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+	if err != nil {
+		return err
+	}
+	if err := createDerivedBindDirs(deployVolumes, bindMounts); err != nil {
+		return err
+	}
 
 	// imageRef is ALREADY the ref this deploy resolves to: resolveDeployRefLocal applies the
 	// box→image naming rule (the namespace document's default.image_registry, then the box LEAF)
@@ -582,7 +590,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	persisted.Mounts = withoutRendered(security.Mounts, mounts)
 	saveInput := spec.SaveDeployStateInput{
 		Publish: c.Publish, Env: kit.EnvPairsToMap(c.Env), CleanEnv: c.Clean,
-		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &persisted, Volume: deployVolumes,
+		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &persisted, Mount: persistedPlacements(dc, c.Box, c.Instance, placements),
 		Sidecar: deploySidecars, Tunnel: meta.Tunnel, SecretNames: secretDepNames(&meta),
 		Box: deployBoxName, Target: "pod",
 	}
