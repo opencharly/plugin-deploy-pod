@@ -53,6 +53,7 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 
 	uid, gid, home := meta.UID, meta.GID, meta.Home
 	ports, security, network := podShellPorts(meta), meta.Security, meta.Network
+	security.Mounts = append(withoutRendered(security.Mounts, &deployMounts{args: img.mountArgs}), img.mountArgs...)
 
 	shellCtrName := kit.ContainerNameInstance(box, instance)
 	shellAccepted := deploykit.AcceptedEnvSet(meta.EnvAccept, meta.EnvRequire)
@@ -83,6 +84,10 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 	}
 
 	if err := deploykit.VerifyBindMounts(bindMounts, box); err != nil {
+		return nil, err
+	}
+	// A shell has no ensure step: the map's encrypted plaintext must already be mounted.
+	if err := (&directVolumes{encryptedDirs: img.encryptedDirs}).verifyEncryptedMounted(box); err != nil {
 		return nil, err
 	}
 	if !security.Privileged {

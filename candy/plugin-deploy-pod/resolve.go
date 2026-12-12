@@ -152,6 +152,11 @@ type podRuntimeImage struct {
 	dc         *deploykit.DeployConfig
 	volumes    []deploykit.VolumeMount
 	bindMounts []deploykit.ResolvedBindMount
+	// mountArgs are the rendered `source:target[:opts]` values of the deployment's `mount:` map
+	// (D-VOL-2), the extra-mount channel the launch argv emits beside the label volumes.
+	mountArgs []string
+	// encryptedDirs are the plaintext directories of the map's encrypted entries.
+	encryptedDirs []string
 }
 
 // resolvePodRuntimeImage resolves the pod's runtime image context — the identical HEAD both
@@ -180,13 +185,6 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 	// leg fires for the engine that will actually launch the container.
 	detected, detectionAnswered := detectDevices(ctx, ex, noAutoDetect, string(sel.Engine))
 
-	var deployVolumes []spec.DeployVolume
-	if dc != nil {
-		if overlay, ok := dc.Lookup(box, instance); ok {
-			deployVolumes = overlay.Volume
-		}
-	}
-
 	_, imageRef, err := resolveDeployRefLocal(ctx, ex, box, instance, tag, "")
 	if err != nil {
 		return nil, err
@@ -212,16 +210,72 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 		return nil, err
 	}
 
-	cliVolumes := parseVolumeFlagsCLI(volumeFlag, bind)
-	mergedVolumes := mergeVolumeConfigsLocal(deployVolumes, cliVolumes)
-	volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, box, instance, meta.Volume, mergedVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+	// A failed project load is an error, never an empty project: the mounts' box chain would read
+	// nothing and refuse a declared mount point as "no guest path".
+	uf, _, err := loadProjectUnified(ctx, ex, box)
+	if err != nil {
+		return nil, fmt.Errorf("loading the project for deploy %q: %w", box, err)
+	}
+	dv, err := resolveDirectVolumes(ctx, ex, dc, uf, box, instance, &meta, rt, volumeFlag, bind)
 	if err != nil {
 		return nil, err
 	}
 	// imageRef came from resolveDeployRefLocal, which already applies the box→image naming rule
 	// (registry → leaf) before the existence check — the ONE place the ref is composed. The
 	// former re-resolve-on-meta.Registry branch was a second naming rule applied after the fact.
-	return &podRuntimeImage{detected: detected, grant: grant, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: volumes, bindMounts: bindMounts}, nil
+	return &podRuntimeImage{detected: detected, grant: grant, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: dv.volumes, bindMounts: dv.bindMounts, mountArgs: dv.mountArgs, encryptedDirs: dv.encryptedDirs}, nil
+}
+
+// directVolumes is what a directly launched pod mounts: the label volumes the map leaves to the
+// image, and the map's rendered values with the plaintext directories of its encrypted entries.
+type directVolumes struct {
+	volumes       []deploykit.VolumeMount
+	bindMounts    []deploykit.ResolvedBindMount
+	mountArgs     []string
+	encryptedDirs []string
+}
+
+// verifyEncryptedMounted refuses a launch that would bind an encrypted mount's plaintext
+// directory while it is not mounted: the container would write plaintext beside the cipher.
+func (d *directVolumes) verifyEncryptedMounted(box string) error {
+	for _, dir := range d.encryptedDirs {
+		if !deploykit.IsEncryptedMounted(dir) {
+			return fmt.Errorf("encrypted mount %s is not mounted; run 'charly config mount %s' first", dir, box)
+		}
+	}
+	return nil
+}
+
+// resolveDirectVolumes resolves what a directly launched pod mounts, through the one surface
+// `charly config` uses: the deployment's `mount:` map (D-VOL-2) with the command-line placements
+// layered over it per key (DESIGN §14.5), rendered as the `source:target[:opts]` values the launch
+// argv carries; the leases are held while the map resolves and the fills complete before the
+// container starts. A guest path has one mount, so the image label's volumes enter only where the
+// map renders nothing, placed by the per-host record's own `volume:` list.
+func resolveDirectVolumes(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance string, meta *spec.BoxMetadata, rt *kit.ResolvedRuntime, volumeFlag, bind []string) (*directVolumes, error) {
+	placements, err := mountPlacements(volumeFlag, bind, nil, box)
+	if err != nil {
+		return nil, err
+	}
+	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, box, instance, meta.Home, false, placements)
+	if err != nil {
+		return nil, err
+	}
+	defer mounts.release()
+	if err := mounts.waitPulls(ctx); err != nil {
+		return nil, fmt.Errorf("filling a mount's volume: %w", err)
+	}
+	var deployVolumes []spec.DeployVolume
+	if dc != nil {
+		if overlay, ok := dc.Lookup(box, instance); ok {
+			deployVolumes = overlay.Volume
+		}
+	}
+	volumes, bindMounts, err := resolveDeployVolumeBacking(meta.Box, box, instance, withoutMountedPaths(meta.Volume, mounts, meta.Home), deployVolumes, rt.EncryptedStoragePath, rt.VolumesPath)
+	if err != nil {
+		return nil, err
+	}
+	return &directVolumes{volumes: volumes, bindMounts: bindMounts, mountArgs: mounts.args, encryptedDirs: mounts.encryptedDirs}, nil
 }
 
 // resolvePodStartDirect resolves the direct-mode (non-unit) start plan: the launch argv the
@@ -260,6 +314,7 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 
 	uid, gid, home := meta.UID, meta.GID, meta.Home
 	security := meta.Security
+	security.Mounts = append(withoutRendered(security.Mounts, &deployMounts{args: img.mountArgs}), img.mountArgs...)
 	network := meta.Network
 	entrypoint := kit.ResolveEntrypointFromMeta(meta)
 
