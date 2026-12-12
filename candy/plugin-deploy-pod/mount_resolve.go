@@ -19,9 +19,11 @@ package deploypod
 // The rendered values (`source:target[:opts]`) are the body of a podman `-v` / quadlet `Volume=`,
 // so they ride the ONE existing extra-mount channel (`spec.SecurityConfig.Mounts`), which both the
 // engine `start_plan` argv (engine_ops.go) and `GenerateQuadlet` already render. One insertion thus
-// covers direct, quadlet and systemd-unit. The deployment's volumes are this `mount:` map; the
-// config writer's other volume sources are the CLI flags, the CHARLY_VOLUMES_<BOX> env var and the
-// per-host overlay it persisted — the project-authored `volume:` map is refused at load.
+// covers direct, quadlet and systemd-unit. The deployment's volumes are this `mount:` map, with the
+// command-line placements (the `--volume`/`--bind`/`--encrypt` flags and CHARLY_VOLUMES_<BOX>,
+// mount_flags.go) layered over it per key and the per-host document's own `mount:` entries merged
+// into it by the loader; the project-authored `volume:` map is refused at load, and the per-host
+// record's `volume:` list places the label volumes the map does not render.
 
 import (
 	"bytes"
