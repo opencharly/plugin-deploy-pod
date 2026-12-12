@@ -708,6 +708,11 @@ func podPostTeardown(ctx context.Context, exec *sdk.Executor, p lifecycleParams)
 	if _, err := podCli(ctx, exec, false, false, "remove", p.Name); err != nil {
 		return nil, err
 	}
+	// The holder unit config wrote beside the units `charly remove` deletes.
+	box, instance := spec.ParseDeployKey(p.Name)
+	if err := dropLeaseUnit(kit.ContainerNameInstance(box, instance)); err != nil {
+		return nil, err
+	}
 	if !p.KeepImage {
 		kit.RemoveImagesByReference(p.EngineBin, p.Name+"-overlay") // best-effort overlay-image drop
 	}

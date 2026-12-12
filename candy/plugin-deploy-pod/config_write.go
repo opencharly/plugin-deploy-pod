@@ -50,6 +50,15 @@ func renderAndWritePodConfig(r spec.PodConfigWriteRequest) (spec.PodConfigWriteR
 	}
 	written = append(written, r.ContainerPath)
 
+	// The volume lease holder unit the container unit requires.
+	leaseUnit, err := writeLeaseUnit(cfg)
+	if err != nil {
+		return spec.PodConfigWriteReply{}, err
+	}
+	if leaseUnit != "" {
+		written = append(written, leaseUnit)
+	}
+
 	// The .pod + sidecar .container files (host set PodPath/SidecarPaths iff sidecars are configured).
 	if r.PodPath != "" {
 		if err := os.WriteFile(r.PodPath, []byte(deploykit.GeneratePodQuadlet(cfg)), 0o600); err != nil {

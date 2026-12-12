@@ -75,6 +75,9 @@ type deployMounts struct {
 	args   []string
 	leases []*deploykit.VolumeWriterLease
 	pulls  []*deploykit.VolumePullRun
+	// leaseLocks are the lease files of the exclusive writable mounts, which the deployment's
+	// holder keeps while its container runs (D-VOL-6).
+	leaseLocks []string
 	// encryptedDirs are the plaintext directories of the encrypted-backed mounts, whose cipher
 	// the unit mounts before start.
 	encryptedDirs []string
@@ -294,6 +297,9 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 			return nil, fmt.Errorf("mount %q: %w", key, e)
 		}
 		out.args = append(out.args, rendered.PodmanArg())
+		if writable && leaseMode == deploykit.VolumeLeaseExclusive {
+			out.leaseLocks = append(out.leaseLocks, deploykit.VolumeLeasePath(rc.StateDir, realName))
+		}
 		if rc.RenderOnly {
 			continue
 		}
