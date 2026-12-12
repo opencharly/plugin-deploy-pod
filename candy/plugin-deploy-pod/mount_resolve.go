@@ -223,6 +223,8 @@ type mountResolveContext struct {
 	// PullEnv carries optional seams a fill needs beyond the local file system (a command arm's
 	// venue runner). Its VolumeRoot/MountPath/LockRoot are set by the resolver.
 	PullEnv deploykit.PullEnv
+	// Volumes are the load's written top-level volume nodes, by name.
+	Volumes map[string]spec.VolumeFields
 }
 
 // resolveDeployMounts resolves a deployment's `mount:` map into rendered mount values, held
@@ -247,7 +249,10 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 
 	for _, key := range keys {
 		mount := rc.Mounts[key]
-		mp := rc.MountPoints[key]
+		mount, mp, e := applyVolumeNode(mount, rc.MountPoints[key], rc.Volumes)
+		if e != nil {
+			return nil, fmt.Errorf("mount %q: %w", key, e)
+		}
 
 		realName, e := deploykit.RealizedVolumeName(rc.DeploymentIdentity, key, mount)
 		if e != nil {
@@ -451,6 +456,10 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 			return nil, err
 		}
 	}
+	volumes, err := volumeNodes(uf)
+	if err != nil {
+		return nil, err
+	}
 	dataHome, err := storeroot.DataDir()
 	if err != nil {
 		return nil, fmt.Errorf("resolve the data root: %w", err)
@@ -469,6 +478,7 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 		Seed:               seed,
 		Mounts:             mounts,
 		MountPoints:        mountPoints,
+		Volumes:            volumes,
 		Home:               home,
 		DataHome:           dataHome,
 		RuntimeDir:         runtimeDir,
