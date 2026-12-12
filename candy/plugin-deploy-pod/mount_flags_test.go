@@ -29,15 +29,16 @@ func TestMountPlacements(t *testing.T) {
 		want   map[string]spec.Mount
 	}{
 		{name: "nothing places nothing", box: "other-box"},
-		{name: "named volume is the default type", volume: []string{"data"}, box: "other-box", want: map[string]spec.Mount{"data": {Type: "volume"}}},
+		{name: "a placement with no type leaves the default to the schema", volume: []string{"data"}, box: "other-box", want: map[string]spec.Mount{"data": {}}},
+		{name: "volume names the engine backing", volume: []string{"data:volume"}, box: "other-box", want: map[string]spec.Mount{"data": {Type: "volume"}}},
 		{name: "bind with a host", volume: []string{"data:bind:/srv/data"}, box: "other-box", want: map[string]spec.Mount{"data": {Type: "bind", Host: "/srv/data"}}},
 		{name: "encrypt is the short word for encrypted", volume: []string{"data:encrypt"}, box: "other-box", want: map[string]spec.Mount{"data": {Type: "encrypted"}}},
 		{name: "bind flag with a host", bind: []string{"data=/srv/data"}, box: "other-box", want: map[string]spec.Mount{"data": {Type: "bind", Host: "/srv/data"}}},
 		{name: "bind flag with no host derives it", bind: []string{"data"}, box: "other-box", want: map[string]spec.Mount{"data": {Type: "bind"}}},
 		{name: "encrypt flag", enc: []string{"vault"}, box: "other-box", want: map[string]spec.Mount{"vault": {Type: "encrypted"}}},
 		{name: "the first placement of a name wins", volume: []string{"data:bind:/a"}, bind: []string{"data=/b"}, enc: []string{"data"}, box: "other-box", want: map[string]spec.Mount{"data": {Type: "bind", Host: "/a"}}},
-		{name: "the variable places when no flag does", box: "flag-box", want: map[string]spec.Mount{"envvol": {Type: "bind", Host: "/srv/env"}, "envnamed": {Type: "volume"}}},
-		{name: "a flag silences the variable", volume: []string{"data"}, box: "flag-box", want: map[string]spec.Mount{"data": {Type: "volume"}}},
+		{name: "the variable places when no flag does", box: "flag-box", want: map[string]spec.Mount{"envvol": {Type: "bind", Host: "/srv/env"}, "envnamed": {}}},
+		{name: "a flag silences the variable", volume: []string{"data"}, box: "flag-box", want: map[string]spec.Mount{"data": {}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

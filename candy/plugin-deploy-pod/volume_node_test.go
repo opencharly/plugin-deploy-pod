@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +19,8 @@ func volumeNodeFile(t *testing.T, name, body string) *spec.UnifiedFile {
 }
 
 // TestResolveDeployMounts_NamedMountTakesItsNodesBacking: a `type: bind` node places the bytes at
-// its host path, where a name with no written node renders the engine volume.
+// its host path, where a name with no written node is a generated node with the default backing,
+// `bind` at the data root's directory for its name.
 func TestResolveDeployMounts_NamedMountTakesItsNodesBacking(t *testing.T) {
 	f := newMountResolveFixture(t)
 	host := t.TempDir()
@@ -30,7 +32,7 @@ func TestResolveDeployMounts_NamedMountTakesItsNodesBacking(t *testing.T) {
 	for _, tc := range []struct {
 		nodes map[string]spec.VolumeFields
 		want  string
-	}{{nodes, host + ":/models"}, {nil, "charly-models:/models"}} {
+	}{{nodes, host + ":/models"}, {nil, filepath.Join(f.dataHome, "volume", "models") + ":/models"}} {
 		rc := f.ctx(mounts, nil, false)
 		rc.Volumes = tc.nodes
 		got, err := resolveDeployMounts(context.Background(), rc)
@@ -45,11 +47,10 @@ func TestResolveDeployMounts_NamedMountTakesItsNodesBacking(t *testing.T) {
 }
 
 // TestResolveDeployMounts_NodeLeaseOnlyTightens: an exclusive node refuses a second writer of a
-// shared mount point, and a shared node leaves an exclusive mount point exclusive.
+// shared mount point (D-VOL-6).
 func TestResolveDeployMounts_NodeLeaseOnlyTightens(t *testing.T) {
 	for _, tc := range []struct{ node, point string }{
 		{deploykit.VolumeLeaseExclusive, deploykit.VolumeLeaseShared},
-		{deploykit.VolumeLeaseShared, deploykit.VolumeLeaseExclusive},
 	} {
 		f := newMountResolveFixture(t)
 		rc := f.ctx(map[string]spec.Mount{"db": {Path: "/db", Name: "db"}}, map[string]spec.MountPoint{"db": {Lease: tc.point}}, false)
@@ -77,9 +78,25 @@ func TestApplyVolumeNode_RefusesWhatItDoesNotRealize(t *testing.T) {
 		"pull:":           {Pull: []spec.Pull{map[string]any{"url": "https://example.org/f"}}},
 		"config:":         {Config: map[string]any{"k": "v"}},
 	} {
-		_, _, err := applyVolumeNode(spec.Mount{Name: "v"}, spec.MountPoint{}, map[string]spec.VolumeFields{"v": node})
+		_, _, err := applyVolumeNode(spec.Mount{Name: "v"}, spec.MountPoint{}, map[string]spec.VolumeFields{"v": node}, "v-box")
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("node with %s: err = %v, want it named", want, err)
 		}
+	}
+}
+
+// TestApplyVolumeNode_RefusesALooseningLease: a node whose `lease: shared` meets a mount point that
+// declares `exclusive`, or declares nothing and so takes the exclusive default, is refused naming the
+// node and the box (D-VAL-18). A shared node over a shared mount point is accepted.
+func TestApplyVolumeNode_RefusesALooseningLease(t *testing.T) {
+	nodes := map[string]spec.VolumeFields{"db": {Lease: deploykit.VolumeLeaseShared}}
+	for _, point := range []string{deploykit.VolumeLeaseExclusive, ""} {
+		_, _, err := applyVolumeNode(spec.Mount{Name: "db"}, spec.MountPoint{Lease: point}, nodes, "db-box")
+		if err == nil || !strings.Contains(err.Error(), `"db"`) || !strings.Contains(err.Error(), `"db-box"`) {
+			t.Errorf("mount point lease %q: err = %v, want a refusal naming the node and the box", point, err)
+		}
+	}
+	if _, _, err := applyVolumeNode(spec.Mount{Name: "db"}, spec.MountPoint{Lease: deploykit.VolumeLeaseShared}, nodes, "db-box"); err != nil {
+		t.Errorf("shared node over a shared mount point: %v", err)
 	}
 }
