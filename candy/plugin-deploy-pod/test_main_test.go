@@ -3,6 +3,7 @@ package deploypod
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,9 @@ import (
 // length: kit.DeployConfigEnv wins unconditionally when non-empty, so setting it package-wide
 // would shadow (and collapse into one shared file) every test that isolates via its own
 // XDG_CONFIG_HOME. XDG_CONFIG_HOME composes with both mechanisms.
+//
+// Every CHARLY_ variable of the host is cleared for the same reason: an exported one wins over that
+// temp dir and over every test's own, and the suite would write the document or the root it names.
 func TestMain(m *testing.M) {
 	configHomeDir, err := os.MkdirTemp("", "charly-deploypod-test-xdg-config-home-")
 	if err != nil {
@@ -36,6 +40,18 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(configHomeDir)
 		fmt.Fprintf(os.Stderr, "TestMain: set XDG_CONFIG_HOME: %v\n", err)
 		os.Exit(1)
+	}
+
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(name, "CHARLY_") {
+			continue
+		}
+		if err := os.Unsetenv(name); err != nil {
+			_ = os.RemoveAll(configHomeDir)
+			fmt.Fprintf(os.Stderr, "TestMain: unset %s: %v\n", name, err)
+			os.Exit(1)
+		}
 	}
 
 	// os.Exit runs no deferred calls, so the cleanup happens around the captured m.Run().
