@@ -227,14 +227,52 @@ func TestResolveDeployMounts_PullBackgroundAwaited(t *testing.T) {
 	}
 }
 
-// TestResolveDeployMounts_PullRefusedOnNamed proves a pull on a volume with no host directory is
-// refused LOUDLY, never a silent no-op.
-func TestResolveDeployMounts_PullRefusedOnNamed(t *testing.T) {
+// TestResolveDeployMounts_PullOnNamed proves a named volume's pull writes through the engine
+// volume environment, after the box's content was filled into the volume — also for a reader,
+// since a pull would otherwise leave the volume non-empty before the engine copies.
+func TestResolveDeployMounts_PullOnNamed(t *testing.T) {
 	f := newMountResolveFixture(t)
-	rows := []spec.Pull{{"url": "file:///nowhere", "to": "x"}}
-	_, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"data": {Path: "/data", Type: "volume"}}, map[string]spec.MountPoint{"data": {Pull: rows}}, false))
-	if err == nil || !strings.Contains(err.Error(), "named engine volume") {
-		t.Errorf("err = %v, want the refusal naming the named engine volume", err)
+	fills := recordSeeds(t)
+	staging := t.TempDir()
+	var filled deploykit.EngineVolume
+	prev := engineVolumePullEnv
+	t.Cleanup(func() { engineVolumePullEnv = prev })
+	engineVolumePullEnv = func(env deploykit.PullEnv, v deploykit.EngineVolume) deploykit.PullEnv {
+		filled, env.VolumeRoot = v, staging
+		return env
+	}
+	src := filepath.Join(t.TempDir(), "weights")
+	if err := os.WriteFile(src, []byte("w"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc := seedCtx(f, map[string]spec.Mount{"data": {Path: "/data", Type: "volume"}})
+	rc.MountPoints = map[string]spec.MountPoint{"data": {Pull: []spec.Pull{{"url": "file://" + src, "to": "weights"}}}}
+	got, err := resolveDeployMounts(context.Background(), rc)
+	if err != nil {
+		t.Fatalf("resolveDeployMounts: %v", err)
+	}
+	defer got.release()
+	if len(fills.fills) != 1 || fills.fills[0].BoxPath != "/data" || fills.fills[0].Dest != filled.Name {
+		t.Errorf("fills = %v, want the box's /data copied into volume %q first", fills.fills, filled.Name)
+	}
+	if filled.ImageRef != rc.Seed.ImageRef {
+		t.Errorf("volume = %+v, want it written with the box image %q", filled, rc.Seed.ImageRef)
+	}
+	if _, err := os.Stat(filepath.Join(staging, "weights")); err != nil {
+		t.Errorf("the pull did not write the volume environment's root: %v", err)
+	}
+}
+
+// TestResolveDeployMounts_CommandPullRefusedOnNamed proves a command row, which runs on the host,
+// is refused on a volume the host cannot write.
+func TestResolveDeployMounts_CommandPullRefusedOnNamed(t *testing.T) {
+	f := newMountResolveFixture(t)
+	recordSeeds(t)
+	rc := seedCtx(f, map[string]spec.Mount{"data": {Path: "/data", Type: "volume"}})
+	rc.MountPoints = map[string]spec.MountPoint{"data": {Pull: []spec.Pull{{"command": "fetch", "guard": map[string]any{"creates": "/data/done"}}}}}
+	_, err := resolveDeployMounts(context.Background(), rc)
+	if err == nil || !strings.Contains(err.Error(), "cannot write a named engine volume") {
+		t.Errorf("err = %v, want the refusal of the command row", err)
 	}
 }
 
