@@ -2,7 +2,8 @@ package deploypod
 
 // lease_start.go — the launches that must hold D-VOL-6's writer lease themselves. A unit deploy
 // holds it through its generated holder unit; a direct launch and the start of a direct-deploy
-// container wrap the engine command, whose `wait` keeps the locks until the container ends.
+// container wrap the engine command, whose `wait` keeps the locks until the container ends; a
+// one-off shell runs in the foreground under the same locks.
 
 import (
 	"context"
@@ -25,6 +26,15 @@ func leasedRun(box, instance string, locks []string, engine string, run []string
 		return run
 	}
 	return deploykit.VolumeLeaseStartArgv(deploykit.DeploymentVolumeIdentity(box, instance), locks, engine, kit.ContainerNameInstance(box, instance), run)
+}
+
+// leasedShell is the run argv of a one-off shell container, holding the deployment's exclusive
+// leases until the shell ends; the holder names the shell, so a refusal tells it from the container.
+func leasedShell(box, instance string, locks, run []string) []string {
+	if len(locks) == 0 {
+		return run
+	}
+	return deploykit.VolumeLeaseRunArgv(deploykit.DeploymentVolumeIdentity(box, instance)+" (shell)", locks, run)
 }
 
 // leaseUnitPath is the holder unit of a deployment's container unit.
