@@ -341,15 +341,16 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		}
 
 		// D-VOL-7: a volume starts as its node's `from:`; without one, a writable volume starts as
-		// the box's content at the mount's guest path, which the engine copies into a new named
-		// volume itself. A bind source is filled here, an encrypted one once its plaintext is
-		// mounted. The fill comes first: a `pull:` row fills what is still missing.
+		// the box's content at the mount's guest path. The engine copies that into an empty named
+		// volume itself, so a named volume is filled here only when a `pull:` would write it
+		// first. A bind source is filled here, an encrypted one once its plaintext is mounted. The
+		// fill comes first: a `pull:` row fills what is still missing.
 		var fill *deploykit.VolumeFill
 		if from != "" {
 			if fill, e = rc.fromFill(from, target); e != nil {
 				return nil, fmt.Errorf("mount %q: %w", key, e)
 			}
-		} else if rc.Seed != nil && writable && backing != deploykit.VolumeBackingNamed {
+		} else if rc.Seed != nil && (backing == deploykit.VolumeBackingNamed && len(mp.Pull) > 0 || backing != deploykit.VolumeBackingNamed && writable) {
 			fill = &deploykit.VolumeFill{Engine: rc.Seed.Engine, ImageRef: rc.Seed.ImageRef, Meta: rc.Seed.Meta, BoxPath: target}
 		}
 		if fill != nil {
@@ -411,19 +412,36 @@ func expandHostPath(p string) (string, error) {
 	return os.ExpandEnv(p), nil
 }
 
-// pullRequest is the fill a mount's `pull:` rows ask for (D-PULL-1), written into `source`, the
+// engineVolumePullEnv is the sdk's environment for a pull into an engine volume; a package
+// variable so a test can stand a directory in for the volume.
+var engineVolumePullEnv = deploykit.EngineVolumePullEnv
+
+// pullRequest is the fill a mount's `pull:` rows ask for (D-PULL-1). It writes `source`, the
 // volume's host directory: a bind mount's directory, or an encrypted volume's plaintext, which
-// holds content only while it is mounted. A named engine volume has no host directory the plugin
-// can write, so a `pull:` on one is refused — never a silent no-op.
+// holds content only while it is mounted. A named engine volume is written through the box's
+// containers instead; a `command` row runs on the host, which cannot write one, so it is refused
+// there — never run to no effect.
 func (rc mountResolveContext) pullRequest(key, realName, backing, source, target string, rows []spec.Pull) (deploykit.VolumePullRequest, error) {
-	if backing == deploykit.VolumeBackingNamed {
-		return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: a pull: on a named engine volume cannot be filled (it has no host directory to write); a bind or encrypted mount fills", key)
-	}
 	env := rc.PullEnv
 	env.VolumeRoot = source
 	env.MountPath = target
 	if env.LockRoot == "" {
 		env.LockRoot = rc.StateDir
+	}
+	if backing == deploykit.VolumeBackingNamed {
+		if rc.Seed == nil {
+			return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: pull: no box image to write the named volume with", key)
+		}
+		for _, row := range rows {
+			_, arm, err := deploykit.DecodePull(row)
+			if err != nil {
+				return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: %w", key, err)
+			}
+			if arm == deploykit.PullCommand {
+				return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: a command pull runs on the host, which cannot write a named engine volume; a url or source row fills it", key)
+			}
+		}
+		env = engineVolumePullEnv(env, deploykit.EngineVolume{Engine: rc.Seed.Engine, ImageRef: rc.Seed.ImageRef, Meta: rc.Seed.Meta, Name: source})
 	}
 	return deploykit.VolumePullRequest{VolumeName: realName, Entries: rows, Env: env}, nil
 }
