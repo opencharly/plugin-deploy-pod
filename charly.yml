@@ -1090,6 +1090,11 @@ check-pod-mount-fill:
                     ${CHARLY_BIN} config pod-stop-timeout > .check/stop-timeout-config.log 2>&1 || { tail -8 .check/stop-timeout-config.log; exit 1; }
                     grep -x 'StopTimeout=45' "$unit" || { echo "the engine does not get the declared stop timeout"; exit 1; }
                     grep -x 'TimeoutStopSec=75' "$unit" || { echo "systemd does not outwait the engine:"; grep '^TimeoutStopSec' "$unit"; exit 1; }
+                    # `--update-all` rewrites the other deployments' units from their images.
+                    sed -i '/^StopTimeout=/d; /^TimeoutStopSec=/d' "$unit"
+                    ${CHARLY_BIN} config pod-mount-fill --update-all > .check/stop-timeout-update.log 2>&1 || { tail -8 .check/stop-timeout-update.log; exit 1; }
+                    grep -x 'StopTimeout=45' "$unit" || { echo "the updated unit lost the engine's stop timeout"; exit 1; }
+                    grep -x 'TimeoutStopSec=75' "$unit" || { echo "the updated unit lost systemd's stop timeout"; exit 1; }
             - check: >-
                 PRESENCE AFTER THE FILL: the bind root carries the pulled payload — a content only
                 the fill could have produced.

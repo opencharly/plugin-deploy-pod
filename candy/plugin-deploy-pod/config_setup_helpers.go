@@ -790,8 +790,7 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 
 		stopTimeout, err := deploykit.StopTimeoutSeconds(meta.Service)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: %s, skipping quadlet update for %s\n", err, key)
-			continue
+			return fmt.Errorf("updating the unit of %s: %w", key, err)
 		}
 
 		qcfg := deploykit.QuadletConfig{

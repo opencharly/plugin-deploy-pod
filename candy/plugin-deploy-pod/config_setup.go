@@ -760,7 +760,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	if c.UpdateAll {
 		if err := updateAllDeployedQuadlets(ctx, ex, rt, spec.DeployKey(c.Box, c.Instance), charlyBin, charlyEnv); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not update all quadlets: %v\n", err)
+			return fmt.Errorf("update all quadlets: %w", err)
 		}
 	}
 
