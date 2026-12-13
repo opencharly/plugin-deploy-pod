@@ -2,6 +2,8 @@ package deploypod
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,5 +53,33 @@ func TestSuiteIgnoresHostCharlyVariables(t *testing.T) {
 				t.Errorf("the document %s names = %q, %v; want it untouched", name, got, err)
 			}
 		})
+	}
+}
+
+// TestSuiteNeverReachesTheHostEngine runs this test binary again with a recording engine ahead on
+// PATH, standing in for the host's, and removes a container there: the host's engine sees no call,
+// because TestMain's stub stands in front of it.
+func TestSuiteNeverReachesTheHostEngine(t *testing.T) {
+	if os.Getenv(hostEnvProbe) != "" {
+		// The stub only fails; the recording engine would succeed.
+		if err := exec.Command("podman", "rm", "-f", "charly-web").Run(); err == nil {
+			t.Fatal("podman rm succeeded: the call reached an engine")
+		}
+		return
+	}
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	host := "#!/bin/sh\necho \"$*\" >>'" + calls + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "podman"), []byte(host), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestSuiteNeverReachesTheHostEngine$")
+	child.Env = append(os.Environ(), hostEnvProbe+"=1", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := child.CombinedOutput()
+	if got, readErr := os.ReadFile(calls); !errors.Is(readErr, fs.ErrNotExist) {
+		t.Errorf("the host engine saw %q (%v)", got, readErr)
+	}
+	if err != nil {
+		t.Errorf("child: %v\n%s", err, out)
 	}
 }

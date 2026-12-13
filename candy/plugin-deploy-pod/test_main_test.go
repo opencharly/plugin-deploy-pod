@@ -6,6 +6,7 @@ import (
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/spec/spec"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,10 @@ import (
 //
 // Every CHARLY_ variable of the host is cleared for the same reason: an exported one wins over that
 // temp dir and over every test's own, and the suite would write the document or the root it names.
+//
+// The host's engines and service manager are kept out the same way: a stub of each, which only
+// fails, stands ahead of them on PATH, so no test stops, removes or starts anything on the host. A
+// test that needs an engine puts its own fake ahead of the stubs.
 func TestMain(m *testing.M) {
 	configHomeDir, err := os.MkdirTemp("", "charly-deploypod-test-xdg-config-home-")
 	if err != nil {
@@ -57,6 +62,12 @@ func TestMain(m *testing.M) {
 		}
 	}
 
+	if err := stubHostTools(filepath.Join(configHomeDir, "bin")); err != nil {
+		_ = os.RemoveAll(configHomeDir)
+		fmt.Fprintf(os.Stderr, "TestMain: stub the host tools: %v\n", err)
+		os.Exit(1)
+	}
+
 	// No test has a host to read a project from; a test that needs a project's publish: supplies a
 	// tree (stubProjectTree).
 	loadProjectPublish = func(context.Context, *sdk.Executor, string, string) (map[string]spec.Publication, error) {
@@ -67,6 +78,20 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	_ = os.RemoveAll(configHomeDir)
 	os.Exit(code)
+}
+
+// stubHostTools writes a failing stand-in of each host tool that changes containers or units into
+// dir and puts dir first on PATH.
+func stubHostTools(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	for _, tool := range []string{"podman", "docker", "nerdctl", "systemctl"} {
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			return err
+		}
+	}
+	return os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // stubProjectTree makes the project node of each key in tree the one loadProjectNode reads, and
