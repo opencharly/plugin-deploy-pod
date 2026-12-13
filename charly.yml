@@ -1010,6 +1010,25 @@ check-pod-mount-fill:
                     unit="$HOME/.config/containers/systemd/charly-pod-mount-fill.container"
                     grep -E '^PublishPort=127\.0\.0\.1:[0-9]+:8099$' "$unit" || { echo "the hand deploy publishes no port for the project's publish:"; exit 1; }
             - check: >-
+                AN IMPORTED BOX'S MOUNT POINT: a deployment in the local document whose image is
+                `<namespace>.<box>` gets the guest path its box declares, from the project that
+                document imports (D-DOC-3, D-VAL-9).
+              id: mount-fill-imported-box
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    doc=$(mktemp -d); root=$(mktemp -d)
+                    unit="$HOME/.config/containers/systemd/charly-nsprobe.container"
+                    trap 'CHARLY_DEPLOY_CONFIG="$doc/charly.yml" ${CHARLY_BIN} remove nsprobe > .check/mount-fill-imported-remove.log 2>&1; rm -rf "$doc" "$root"' EXIT
+                    printf 'import:\n    - fx: %s\nnsprobe:\n    pod:\n        image: fx.mount-fill-image\n        mount:\n            data: {type: bind, host: %s}\n' "$PWD" "$root" > "$doc/charly.yml"
+                    CHARLY_DEPLOY_CONFIG="$doc/charly.yml" ${CHARLY_BIN} config nsprobe > .check/mount-fill-imported.log 2>&1 || { tail -8 .check/mount-fill-imported.log; exit 1; }
+                    grep -x "Volume=$root:/data" "$unit" || { echo "the unit does not mount the imported box's path:"; grep '^Volume=' "$unit"; exit 1; }
+            - check: >-
                 PRESENCE AFTER THE FILL: the bind root carries the pulled payload — a content only
                 the fill could have produced.
               id: mount-fill-present-after

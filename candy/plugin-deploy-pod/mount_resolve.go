@@ -43,6 +43,7 @@ import (
 
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
+	"github.com/opencharly/sdk/kit"
 	"github.com/opencharly/sdk/loaderkit"
 	"github.com/opencharly/sdk/rawbody"
 	"github.com/opencharly/spec/spec"
@@ -470,14 +471,11 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	if len(mounts) == 0 {
 		return &deployMounts{}, nil
 	}
-	mountPoints := map[string]spec.MountPoint{}
-	if uf != nil {
-		rp, err := resolvedProjectFor(ctx, ex, box)
-		if err != nil {
-			return nil, err
-		}
-		mountPoints = boxMountPoints(rp, deployBoxBase(uf, dc, box, instance))
+	rp, base, err := deployBoxProject(ctx, ex, dc, uf, box, instance)
+	if err != nil {
+		return nil, err
 	}
+	mountPoints := boxMountPoints(rp, base)
 	volumes, err := allVolumeNodes(ctx, ex, uf)
 	if err != nil {
 		return nil, err
@@ -610,19 +608,69 @@ var resolvedProjectFor = func(ctx context.Context, ex *sdk.Executor, box string)
 	if dir == "" {
 		return nil, nil
 	}
+	rp, err := resolvedProjectAt(ctx, ex, dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project of %q: %w", box, err)
+	}
+	return rp, nil
+}
+
+// resolvedProjectAt is the resolved-project envelope of the document in dir. It is a package var so
+// a unit test can supply an envelope.
+var resolvedProjectAt = func(ctx context.Context, ex *sdk.Executor, dir string) (*spec.ResolvedProject, error) {
 	reqJSON, err := json.Marshal(spec.ResolvedProjectRequest{Dir: dir})
 	if err != nil {
 		return nil, err
 	}
 	resJSON, err := ex.InvokeProvider(ctx, "build", "project", sdk.OpResolve, reqJSON, nil, sdk.InvokeProviderOpts{})
 	if err != nil {
-		return nil, fmt.Errorf("resolve the project of %q: %w", box, err)
+		return nil, err
 	}
 	var rp spec.ResolvedProject
 	if err := json.Unmarshal(resJSON, &rp); err != nil {
-		return nil, fmt.Errorf("decode the resolved project of %q: %w", box, err)
+		return nil, fmt.Errorf("decode the resolved project: %w", err)
 	}
 	return &rp, nil
+}
+
+// deployBoxProject is the envelope that holds the box a deployment runs, with the box's name in it.
+// A namespaced image (D-VAL-9) the project does not hold names a box of a repository the local
+// document imports (D-DOC-3), so it is read from the local document's envelope. Without a project
+// (uf is nil) and without such an image the envelope is nil, which declares no mount point.
+func deployBoxProject(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance string) (*spec.ResolvedProject, string, error) {
+	var rp *spec.ResolvedProject
+	base := box
+	if uf != nil {
+		var err error
+		if rp, err = resolvedProjectFor(ctx, ex, box); err != nil {
+			return nil, "", err
+		}
+		base = deployBoxBase(uf, dc, box, instance)
+	}
+	image := deployImage(dc, box, instance)
+	// A namespaced box name is dotted and, unlike a registry reference, has no slash.
+	if !strings.Contains(image, ".") || strings.Contains(image, "/") {
+		return rp, base, nil
+	}
+	if rp != nil {
+		if _, ok := rp.Boxes[image]; ok {
+			return rp, image, nil
+		}
+	}
+	path, err := kit.DefaultDeployConfigPath(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("locate the local document: %w", err)
+	}
+	local, err := resolvedProjectAt(ctx, ex, filepath.Dir(path))
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve the box %q the local document imports: %w", image, err)
+	}
+	if local != nil {
+		if _, ok := local.Boxes[image]; ok {
+			return local, image, nil
+		}
+	}
+	return rp, base, nil
 }
 
 // boxMountPoints is the box chain's declared mount points (D-VOL-1) by name, read from the resolved
