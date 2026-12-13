@@ -150,13 +150,13 @@ func TestResolveDeployMounts_EncryptedFillWaitsForTheMount(t *testing.T) {
 	if len(r.fills) != 0 {
 		t.Fatalf("fills at resolve = %v, want none before the plaintext is mounted", r.fills)
 	}
-	if err := got.seedEncrypted(); err != nil {
-		t.Fatalf("seedEncrypted: %v", err)
+	if err := got.fillEncrypted(context.Background()); err != nil {
+		t.Fatalf("fillEncrypted: %v", err)
 	}
 	if len(r.fills) != 1 || r.fills[0].BoxPath != "/s" {
 		t.Fatalf("fills = %v, want one of /s into the plaintext", r.fills)
 	}
-	if err := (*deployMounts)(nil).seedEncrypted(); err != nil {
+	if err := (*deployMounts)(nil).fillEncrypted(context.Background()); err != nil {
 		t.Fatalf("a nil resolve seeds nothing: %v", err)
 	}
 }
