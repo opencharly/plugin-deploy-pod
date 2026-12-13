@@ -811,6 +811,12 @@ mount-fill-fixture:
                 pull:
                     - url: file:///var/tmp/charly-check-mount-fill/payload.txt
                       to: seed.txt
+            skel:
+                path: /etc/skel
+                writable: true
+                pull:
+                    - url: file:///var/tmp/charly-check-mount-fill/payload.txt
+                      to: seed.txt
         plan:
             - check: the fixture declares the data mount point
               id: fixture
@@ -914,6 +920,18 @@ pod-lease-second:
         mount:
             data:
                 name: mount-lease-volume
+
+# Named engine volumes with a pull: one at a path the image does not carry, one over box content.
+pod-named-pull:
+    pod:
+        description: named volumes filled by their mount points' pull
+        image: mount-fill-image
+        disposable: true
+        mount:
+            data:
+                type: volume
+            skel:
+                type: volume
 
 # An encrypted mount of a deployment the bed configures in direct mode.
 pod-direct-encrypted:
@@ -1150,6 +1168,38 @@ check-pod-mount-fill:
                     ${CHARLY_BIN} deploy del pod-direct-encrypted
                     rmdir "$plain" "$pulled"
                     echo MOUNT-DIRECT-ENCRYPTED-OK
+            - check: >-
+                NAMED VOLUME PULL: `config` fills a named engine volume from its mount point's
+                `pull:`, keeps the box's own content there, leaves the volume writable by the box
+                user, and a second `config` replaces nothing.
+              id: mount-named-pull
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-NAMED-PULL-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    want=/var/tmp/charly-check-mount-fill/payload.txt
+                    drop() { for v in data skel; do if podman volume exists "charly-pod-named-pull--$v"; then podman volume rm "charly-pod-named-pull--$v" >/dev/null; fi; done; }
+                    drop
+                    ${CHARLY_BIN} config pod-named-pull > .check/named-config1.log 2>&1 || { tail -8 .check/named-config1.log; exit 1; }
+                    ${CHARLY_BIN} start pod-named-pull > .check/named-start.log 2>&1 || { tail -8 .check/named-start.log; exit 1; }
+                    c=charly-pod-named-pull
+                    podman exec "$c" cat /data/seed.txt | cmp - "$want"
+                    podman exec "$c" cat /etc/skel/seed.txt | cmp - "$want"
+                    podman exec "$c" test -s /etc/skel/.bashrc || { echo "the box's own content is gone"; exit 1; }
+                    podman exec "$c" sh -c 'echo mine > /data/seed.txt && echo new > /data/probe' || { echo "the box user cannot write the volume"; exit 1; }
+                    ${CHARLY_BIN} config pod-named-pull > .check/named-config2.log 2>&1 || { tail -8 .check/named-config2.log; exit 1; }
+                    grep -q 'seed.txt is already present, skipped' .check/named-config2.log || { echo "the second config did not skip what the volume holds"; exit 1; }
+                    podman exec "$c" grep -x mine /data/seed.txt
+                    ${CHARLY_BIN} stop pod-named-pull
+                    ${CHARLY_BIN} deploy del pod-named-pull
+                    drop
+                    echo MOUNT-NAMED-PULL-OK
             - check: the disposable deploy is removed so the bed leaves nothing running
               id: mount-fill-cleaned-up
               context: [runtime]
