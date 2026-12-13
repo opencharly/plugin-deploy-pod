@@ -146,6 +146,7 @@ func TestResolveDeployMountsForConfig_LayersPlacements(t *testing.T) {
 	loadProjectMounts = func(context.Context, *sdk.Executor, string, string) (map[string]spec.Mount, error) {
 		return map[string]spec.Mount{"vault": {Path: "/vault"}}, nil
 	}
+	stubResolvedProject(t, &spec.ResolvedProject{Boxes: map[string]spec.ResolvedBoxView{"outer": {Name: "outer"}}})
 	uf := &spec.UnifiedFile{Candy: map[string]json.RawMessage{}}
 	uf.SetBox("outer", spec.BoxConfig{})
 	host := filepath.Join(t.TempDir(), "vault-src")
