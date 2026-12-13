@@ -361,7 +361,7 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 		realized = dc.Deploy[key].Publication
 	}
 	if len(opts.Publish) > 0 || len(realized) == 0 {
-		if realized, err = resolveDeployPublications(ctx, ex, &dc, key, meta, opts.Publish); err != nil {
+		if realized, err = resolveDeployPublications(ctx, ex, &dc, box, instance, meta, opts.Publish); err != nil {
 			return nil, podSelection{}, err
 		}
 		if len(opts.Publish) > 0 {

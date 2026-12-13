@@ -801,6 +801,9 @@ mount-fill-fixture:
             fedora:
                 package:
                     - coreutils
+        provide:
+            endpoint:
+                web: {port: 8099}
         mount:
             data:
                 path: /data
@@ -842,6 +845,8 @@ pod-mount-fill:
     pod:
         image: mount-fill-image
         disposable: true
+        publish:
+            default: {}
         mount:
             data:
                 type: bind
@@ -996,6 +1001,14 @@ check-pod-mount-fill:
                     grep -Ev '^plugin ' .check/mount-fill-config.log | tail -8 || true
                     echo "charly config rc=$rc"
                     [ "$rc" -eq 0 ] || exit "$rc"
+                    # A hand deploy publishes what the project's publish: names. A check run seeds
+                    # its own deploy config with the project's deployments, so the hand deploy is a
+                    # config against an empty one.
+                    hand=$(mktemp -d)
+                    CHARLY_DEPLOY_CONFIG="$hand/charly.yml" ${CHARLY_BIN} config pod-mount-fill > .check/mount-fill-hand-config.log 2>&1 || { tail -8 .check/mount-fill-hand-config.log; rm -rf "$hand"; exit 1; }
+                    rm -rf "$hand"
+                    unit="$HOME/.config/containers/systemd/charly-pod-mount-fill.container"
+                    grep -E '^PublishPort=127\.0\.0\.1:[0-9]+:8099$' "$unit" || { echo "the hand deploy publishes no port for the project's publish:"; exit 1; }
             - check: >-
                 PRESENCE AFTER THE FILL: the bind root carries the pulled payload — a content only
                 the fill could have produced.

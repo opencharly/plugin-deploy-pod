@@ -476,24 +476,6 @@ func testShell(ctx context.Context, command, _ string) (string, string, int, err
 	return out.String(), "", code, err
 }
 
-// TestProjectMountsFromTree proves the pure tree lookup: the merged node's authored mount map is
-// returned for its key, and a missing key or an empty map is nil (never a panic, never a guess).
-func TestProjectMountsFromTree(t *testing.T) {
-	tree := map[string]spec.DeployNode{
-		"app":   {Mount: map[string]spec.Mount{"db": {Path: "/var/lib/db"}}},
-		"empty": {},
-	}
-	if got := projectMountsFromTree(tree, "app"); len(got) != 1 || got["db"].Path != "/var/lib/db" {
-		t.Errorf("projectMountsFromTree(app) = %v, want the one authored mount", got)
-	}
-	if got := projectMountsFromTree(tree, "empty"); got != nil {
-		t.Errorf("projectMountsFromTree(empty) = %v, want nil", got)
-	}
-	if got := projectMountsFromTree(tree, "absent"); got != nil {
-		t.Errorf("projectMountsFromTree(absent) = %v, want nil", got)
-	}
-}
-
 // mountView is a resolved candy view whose `volumes` body declares the given mount points, the
 // shape the host's resolved-project envelope carries for every candy.
 func mountView(t *testing.T, name string, mounts map[string]spec.ResolvedCandyMount, included ...spec.CandyRef) spec.CandyView {

@@ -24,7 +24,7 @@ func TestResolveDeployPublications_HonoursCLIPinsOnAFreshDeploy(t *testing.T) {
 	var dc *deploykit.DeployConfig // nil: a deploy's first-ever config
 	key := spec.DeployKey("fresh-pin", "")
 
-	got, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, map[string]spec.Publication{"web": {Address: "127.0.0.1", Port: &spec.PublicationPort{Pinned: 18080}}})
+	got, err := resolveDeployPublications(context.Background(), ex, &dc, "fresh-pin", "", meta, map[string]spec.Publication{"web": {Address: "127.0.0.1", Port: &spec.PublicationPort{Pinned: 18080}}})
 	if err != nil {
 		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
@@ -48,10 +48,43 @@ func TestResolveDeployPublications_CLIPinWinsOverAuthorPin(t *testing.T) {
 	}}
 	saveStub.disk = dc
 
-	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, map[string]spec.Publication{"web": {Address: "127.0.0.1", Port: &spec.PublicationPort{Pinned: 18080}}}); err != nil {
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, "author-vs-cli", "", meta, map[string]spec.Publication{"web": {Address: "127.0.0.1", Port: &spec.PublicationPort{Pinned: 18080}}}); err != nil {
 		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	if rec := dc.Deploy[key].Publication["web"]; rec.Port != 18080 {
 		t.Fatalf("recorded publication %+v, want the CLI pin's 18080 to win over the authored 19000", rec)
+	}
+}
+
+// A project's publish: is the lowest layer under the local record and --publish: a hand deploy of a
+// project deployment publishes its port, and a --publish of the same endpoint replaces the
+// project's. The project node is read through the real loadProjectNode over a supplied tree.
+func TestResolveDeployPublications_LayersTheProjectPublish(t *testing.T) {
+	saveStub := &saveDeployStub{}
+	saveStub.install(t)
+	ex := sdk.NewInProcExecutor(&fakeVolumeExecutorServiceClient{})
+	meta := &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Transport: "tcp"}}}
+	pin := func(n int) map[string]spec.Publication {
+		return map[string]spec.Publication{"web": {Address: "127.0.0.1", Port: &spec.PublicationPort{Pinned: n}}}
+	}
+	stubProjectTree(t, map[string]spec.DeployNode{
+		"project-pin":      {Publish: pin(18090)},
+		"cli-over-project": {Publish: pin(18090)},
+	})
+
+	var dc *deploykit.DeployConfig
+	got, err := resolveDeployPublications(context.Background(), ex, &dc, "project-pin", "", meta, nil)
+	if err != nil {
+		t.Fatalf("resolveDeployPublications() error = %v", err)
+	}
+	if got["web"].Port != 18090 {
+		t.Fatalf("published %+v, want the project's 18090", got["web"])
+	}
+	got, err = resolveDeployPublications(context.Background(), ex, &dc, "cli-over-project", "", meta, pin(18091))
+	if err != nil {
+		t.Fatalf("resolveDeployPublications() with a flag error = %v", err)
+	}
+	if got["web"].Port != 18091 {
+		t.Fatalf("published %+v, want the flag's 18091 over the project's", got["web"])
 	}
 }

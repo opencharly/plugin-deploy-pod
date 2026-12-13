@@ -518,34 +518,56 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	})
 }
 
-// loadProjectMounts resolves the deploy's PROJECT-authored `mount:` map — the D-VOL-2 form as
-// written in the project's own charly.yml — over the merged-tree loader path (its own read: the
-// unified file the caller holds is a different load). Returns nil when the project declares no
-// mount map for this deploy (or there is no project). It is a package var so a unit test can stub it.
-var loadProjectMounts = func(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Mount, error) {
-	dir, err := projectDirFor(ctx, ex, box)
+// projectDirOf is the directory of the project a deploy belongs to, "" when there is none. It is a
+// package var so a unit test can stand in for the host.
+var projectDirOf = projectDirFor
+
+// mergedProjectTree is the loader's merged deploy tree of a project. It is a package var so a
+// unit test can supply a tree without a host.
+var mergedProjectTree = loaderkit.ResolveMergedTreeViaExecutor
+
+// loadProjectNode is the deploy's PROJECT node: its entry in the merged tree, read over the loader
+// path (its own read: the unified file a caller holds is a different load), so the fields the linker
+// resolved, an entry default included, are present. The second result is false when there is no
+// project or it declares no such deploy.
+func loadProjectNode(ctx context.Context, ex *sdk.Executor, box, instance string) (spec.DeployNode, bool, error) {
+	dir, err := projectDirOf(ctx, ex, box)
 	if err != nil {
-		return nil, fmt.Errorf("resolve the project dir for %q: %w", box, err)
+		return spec.DeployNode{}, false, fmt.Errorf("resolve the project dir for %q: %w", box, err)
 	}
 	if dir == "" {
-		return nil, nil
+		return spec.DeployNode{}, false, nil
 	}
-	tree, err := loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, dir)
+	tree, err := mergedProjectTree(ctx, ex, dir)
 	if err != nil {
-		return nil, err
+		return spec.DeployNode{}, false, err
 	}
-	return projectMountsFromTree(tree, spec.DeployKey(box, instance)), nil
+	node, ok := tree[spec.DeployKey(box, instance)]
+	return node, ok, nil
 }
 
-// projectMountsFromTree is the pure part of loadProjectMounts: the merged tree's entry for one
-// deploy key carries the deployment's authored `mount:` map (the reflection merge copies the
-// non-zero Mount field from the project node). A missing key or an empty map is nil.
-func projectMountsFromTree(tree map[string]spec.DeployNode, key string) map[string]spec.Mount {
-	node, ok := tree[key]
-	if !ok || len(node.Mount) == 0 {
-		return nil
+// loadProjectMounts resolves the deploy's PROJECT-authored `mount:` map — the D-VOL-2 form as
+// written in the project's own charly.yml. Returns nil when the project declares no mount map for
+// this deploy (or there is no project). It is a package var so a unit test can stub it.
+var loadProjectMounts = func(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Mount, error) {
+	node, ok, err := loadProjectNode(ctx, ex, box, instance)
+	if err != nil || !ok || len(node.Mount) == 0 {
+		return nil, err
 	}
-	return node.Mount
+	return node.Mount, nil
+}
+
+// loadProjectPublish is the deploy's PROJECT-authored `publish:` map (D-PUB-1), or nil. It is a
+// package var so a unit test can stub it.
+var loadProjectPublish = readProjectPublish
+
+// readProjectPublish reads a project node's `publish:` map.
+func readProjectPublish(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Publication, error) {
+	node, ok, err := loadProjectNode(ctx, ex, box, instance)
+	if err != nil || !ok || len(node.Publish) == 0 {
+		return nil, err
+	}
+	return node.Publish, nil
 }
 
 // runPullCommand runs a `pull:` row's command arm on the host: the row's shell, the row's named

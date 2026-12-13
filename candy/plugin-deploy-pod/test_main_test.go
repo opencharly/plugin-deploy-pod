@@ -1,7 +1,10 @@
 package deploypod
 
 import (
+	"context"
 	"fmt"
+	"github.com/opencharly/sdk"
+	"github.com/opencharly/spec/spec"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +68,12 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
+	// No test has a host to read a project from; a test that needs a project's publish: supplies a
+	// tree (stubProjectTree).
+	loadProjectPublish = func(context.Context, *sdk.Executor, string, string) (map[string]spec.Publication, error) {
+		return nil, nil
+	}
+
 	// os.Exit runs no deferred calls, so the cleanup happens around the captured m.Run().
 	code := m.Run()
 	_ = os.RemoveAll(configHomeDir)
@@ -83,4 +92,15 @@ func stubHostTools(dir string) error {
 		}
 	}
 	return os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// stubProjectTree makes the project node of each key in tree the one loadProjectNode reads, and
+// restores the real publish reader for the rest of the test.
+func stubProjectTree(t *testing.T, tree map[string]spec.DeployNode) {
+	t.Helper()
+	publish, merged, dir := loadProjectPublish, mergedProjectTree, projectDirOf
+	t.Cleanup(func() { loadProjectPublish, mergedProjectTree, projectDirOf = publish, merged, dir })
+	loadProjectPublish = readProjectPublish
+	mergedProjectTree = func(context.Context, *sdk.Executor, string) (map[string]spec.DeployNode, error) { return tree, nil }
+	projectDirOf = func(context.Context, *sdk.Executor, string) (string, error) { return "project", nil }
 }
