@@ -599,7 +599,30 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// Primaries leg + the strict loadDeployForWrite reader), not over the deleted "deploy-config-save-state" host seam.
 	deploySaveState(ctx, ex, c.Box, c.Instance, saveInput)
 
+	// Encrypted volumes are initialised and mounted through verb:enc, and an empty one is then
+	// filled: D-VOL-7's content reaches the plaintext while it is mounted.
+	ensureEncrypted := func() error {
+		if len(encryptedDirs) == 0 {
+			return nil
+		}
+		ensureJSON, encErr := resolvePodEncEnsurePlan(ctx, ex, c.Box, c.Instance, autoGen)
+		if encErr != nil {
+			return fmt.Errorf("setting up encrypted volumes: %w", encErr)
+		}
+		if len(ensureJSON) > 0 {
+			if _, err := ex.InvokeProvider(ctx, "verb", "enc", sdk.OpExecute, ensureJSON, nil, sdk.InvokeProviderOpts{}); err != nil {
+				return fmt.Errorf("setting up encrypted volumes: %w", err)
+			}
+		}
+		return mounts.seedEncrypted()
+	}
+
 	if rt.RunMode == "direct" {
+		// The launch binds the plaintext directories, so they are mounted first and stay
+		// mounted with the container.
+		if err := ensureEncrypted(); err != nil {
+			return err
+		}
 		// The launch takes the leases for the container's lifetime, so this config lets go of
 		// its own first.
 		mounts.release()
@@ -683,24 +706,10 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	}
 
 	if len(encryptedDirs) > 0 {
-		// Config-setup drives verb:enc DIRECTLY via InvokeProvider — the SAME plan-builders
-		// (resolvePodEncEnsurePlan/resolvePodEncUnmountPlan) + InvokeProvider(verb:enc) the
-		// START/STOP lifecycle path in resolve.go already uses (the retired pod-config-enc-mounts
-		// seam's byte-exact parity: ensure with autoGen, then unmount unless KeepMounted).
-		ensureJSON, encErr := resolvePodEncEnsurePlan(ctx, ex, c.Box, c.Instance, autoGen)
-		if encErr != nil {
-			return fmt.Errorf("setting up encrypted volumes: %w", encErr)
-		}
-		if len(ensureJSON) > 0 {
-			if _, err := ex.InvokeProvider(ctx, "verb", "enc", sdk.OpExecute, ensureJSON, nil, sdk.InvokeProviderOpts{}); err != nil {
-				return fmt.Errorf("setting up encrypted volumes: %w", err)
-			}
-		}
-		// D-VOL-7: the plaintext of an encrypted mount is mounted at this step, so an empty volume
-		// starts as the box's content before the volumes are unmounted.
-		if err := mounts.seedEncrypted(); err != nil {
+		if err := ensureEncrypted(); err != nil {
 			return err
 		}
+		// Unit modes mount again when the unit starts.
 		if !c.KeepMounted {
 			unmountJSON, unErr := resolvePodEncUnmountPlan(ctx, ex, c.Box, c.Instance)
 			if unErr != nil {
