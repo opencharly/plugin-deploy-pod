@@ -491,19 +491,27 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	})
 }
 
+// projectDirOf is the directory of the project a deploy belongs to, "" when there is none. It is a
+// package var so a unit test can stand in for the host.
+var projectDirOf = projectDirFor
+
+// mergedProjectTree is the loader's merged deploy tree of a project. It is a package var so a
+// unit test can supply a tree without a host.
+var mergedProjectTree = loaderkit.ResolveMergedTreeViaExecutor
+
 // loadProjectNode is the deploy's PROJECT node: its entry in the merged tree, read over the loader
 // path (its own read: the unified file a caller holds is a different load), so the fields the linker
 // resolved, an entry default included, are present. The second result is false when there is no
 // project or it declares no such deploy.
 func loadProjectNode(ctx context.Context, ex *sdk.Executor, box, instance string) (spec.DeployNode, bool, error) {
-	dir, err := projectDirFor(ctx, ex, box)
+	dir, err := projectDirOf(ctx, ex, box)
 	if err != nil {
 		return spec.DeployNode{}, false, fmt.Errorf("resolve the project dir for %q: %w", box, err)
 	}
 	if dir == "" {
 		return spec.DeployNode{}, false, nil
 	}
-	tree, err := loaderkit.ResolveMergedTreeViaExecutor(ctx, ex, dir)
+	tree, err := mergedProjectTree(ctx, ex, dir)
 	if err != nil {
 		return spec.DeployNode{}, false, err
 	}
@@ -524,7 +532,10 @@ var loadProjectMounts = func(ctx context.Context, ex *sdk.Executor, box, instanc
 
 // loadProjectPublish is the deploy's PROJECT-authored `publish:` map (D-PUB-1), or nil. It is a
 // package var so a unit test can stub it.
-var loadProjectPublish = func(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Publication, error) {
+var loadProjectPublish = readProjectPublish
+
+// readProjectPublish reads a project node's `publish:` map.
+func readProjectPublish(ctx context.Context, ex *sdk.Executor, box, instance string) (map[string]spec.Publication, error) {
 	node, ok, err := loadProjectNode(ctx, ex, box, instance)
 	if err != nil || !ok || len(node.Publish) == 0 {
 		return nil, err

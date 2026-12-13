@@ -56,22 +56,21 @@ func TestResolveDeployPublications_CLIPinWinsOverAuthorPin(t *testing.T) {
 	}
 }
 
-// A project's publish: is the lowest layer under the local record and --publish
-// (opencharly/plugin-deploy-pod#208): a hand deploy of a project deployment publishes its port,
-// and a --publish of the same endpoint replaces the project's.
+// A project's publish: is the lowest layer under the local record and --publish: a hand deploy of a
+// project deployment publishes its port, and a --publish of the same endpoint replaces the
+// project's. The project node is read through the real loadProjectNode over a supplied tree.
 func TestResolveDeployPublications_LayersTheProjectPublish(t *testing.T) {
 	saveStub := &saveDeployStub{}
 	saveStub.install(t)
 	ex := sdk.NewInProcExecutor(&fakeVolumeExecutorServiceClient{})
 	meta := &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Transport: "tcp"}}}
-	orig := loadProjectPublish
-	t.Cleanup(func() { loadProjectPublish = orig })
 	pin := func(n int) map[string]spec.Publication {
 		return map[string]spec.Publication{"web": {Address: "127.0.0.1", Port: &spec.PublicationPort{Pinned: n}}}
 	}
-	loadProjectPublish = func(context.Context, *sdk.Executor, string, string) (map[string]spec.Publication, error) {
-		return pin(18090), nil
-	}
+	stubProjectTree(t, map[string]spec.DeployNode{
+		"project-pin":      {Publish: pin(18090)},
+		"cli-over-project": {Publish: pin(18090)},
+	})
 
 	var dc *deploykit.DeployConfig
 	got, err := resolveDeployPublications(context.Background(), ex, &dc, "project-pin", "", meta, nil)
