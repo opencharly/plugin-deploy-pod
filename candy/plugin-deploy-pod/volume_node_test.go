@@ -107,6 +107,7 @@ func TestResolveDeployMountsForConfig_LocalDocumentNodes(t *testing.T) {
 	host := t.TempDir()
 	project := volumeNodeFile(t, "data", `{"type":"bind","host":"`+host+`"}`)
 	project.SetBox("app", spec.BoxConfig{})
+	stubResolvedProject(t, &spec.ResolvedProject{Boxes: map[string]spec.ResolvedBoxView{"app": {Name: "app"}}})
 	saved, savedMounts := hostVolumeNodes, loadProjectMounts
 	t.Cleanup(func() { hostVolumeNodes, loadProjectMounts = saved, savedMounts })
 	loadProjectMounts = func(context.Context, *sdk.Executor, string, string) (map[string]spec.Mount, error) {

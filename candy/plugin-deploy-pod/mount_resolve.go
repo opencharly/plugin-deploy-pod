@@ -28,6 +28,7 @@ package deploypod
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -43,6 +44,7 @@ import (
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
 	"github.com/opencharly/sdk/loaderkit"
+	"github.com/opencharly/sdk/rawbody"
 	"github.com/opencharly/spec/spec"
 	"github.com/opencharly/spec/storeroot"
 )
@@ -443,9 +445,11 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 	}
 	mountPoints := map[string]spec.MountPoint{}
 	if uf != nil {
-		if mountPoints, err = boxMountPoints(uf, deployBoxBase(uf, dc, box, instance)); err != nil {
+		rp, err := resolvedProjectFor(ctx, ex, box)
+		if err != nil {
 			return nil, err
 		}
+		mountPoints = boxMountPoints(rp, deployBoxBase(uf, dc, box, instance))
 	}
 	volumes, err := allVolumeNodes(ctx, ex, uf)
 	if err != nil {
@@ -545,17 +549,84 @@ func runPullCommand(ctx context.Context, command, runAs string) (string, string,
 	return out.String(), errb.String(), 0, nil
 }
 
-// boxMountPoints is the box chain's declared mount points (D-VOL-1) by name, the outermost box
-// winning. loaderkit.CandyMountsForBox reads them: a candy the project discovers or imports is a
-// `from:` directory reference in uf.Candy, whose manifest it opens.
-func boxMountPoints(uf *spec.UnifiedFile, base string) (map[string]spec.MountPoint, error) {
-	declared, err := loaderkit.CandyMountsForBox(uf, base)
+// resolvedProjectFor is the host's resolved-project envelope for the project box belongs to, or nil
+// when there is no project. It is the one view that carries every candy a box composes, a candy
+// composed by a remote reference included (D-DEF-3: a plugin receives resolved values). It is a
+// package var so a unit test can supply an envelope.
+var resolvedProjectFor = func(ctx context.Context, ex *sdk.Executor, box string) (*spec.ResolvedProject, error) {
+	dir, err := projectDirFor(ctx, ex, box)
 	if err != nil {
-		return nil, fmt.Errorf("the mount points of box %q: %w", base, err)
+		return nil, fmt.Errorf("resolve the project dir for %q: %w", box, err)
 	}
-	out := make(map[string]spec.MountPoint, len(declared))
-	for _, m := range declared {
-		out[m.Name] = spec.MountPoint{Path: spec.GuestPath(m.Path), Lease: m.Lease, Writable: m.Writable, Pull: m.Pull}
+	if dir == "" {
+		return nil, nil
 	}
-	return out, nil
+	reqJSON, err := json.Marshal(spec.ResolvedProjectRequest{Dir: dir})
+	if err != nil {
+		return nil, err
+	}
+	resJSON, err := ex.InvokeProvider(ctx, "build", "project", sdk.OpResolve, reqJSON, nil, sdk.InvokeProviderOpts{})
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project of %q: %w", box, err)
+	}
+	var rp spec.ResolvedProject
+	if err := json.Unmarshal(resJSON, &rp); err != nil {
+		return nil, fmt.Errorf("decode the resolved project of %q: %w", box, err)
+	}
+	return &rp, nil
+}
+
+// boxMountPoints is the box chain's declared mount points (D-VOL-1) by name, read from the resolved
+// envelope: the outermost box first, and within a box each composed candy before the candies it
+// includes, the first declaration of a name winning. The walk ends at a box whose base is an
+// external image. An unwritten lease takes #MountPoint's schema default.
+func boxMountPoints(rp *spec.ResolvedProject, base string) map[string]spec.MountPoint {
+	out := map[string]spec.MountPoint{}
+	if rp == nil {
+		return out
+	}
+	seen := map[string]bool{}
+	var addCandy func(ref string)
+	addCandy = func(ref string) {
+		if seen[ref] {
+			return
+		}
+		seen[ref] = true
+		cv, ok := rp.Candies[ref]
+		if !ok {
+			return
+		}
+		for name, mp := range rawbody.DecodeMap[spec.ResolvedCandyMount](cv.Volumes, "mounts") {
+			if _, declared := out[name]; declared {
+				continue
+			}
+			lease := mp.Lease
+			if lease == "" {
+				lease = deploykit.DefaultVolumeLease
+			}
+			out[name] = spec.MountPoint{Path: spec.GuestPath(mp.Path), Lease: lease, Writable: mp.Writable, Pull: mp.Pull}
+		}
+		for _, included := range cv.IncludedCandy {
+			addCandy(string(included))
+		}
+	}
+	visited := map[string]bool{}
+	for name := base; name != "" && !visited[name]; {
+		visited[name] = true
+		bv, ok := rp.Boxes[name]
+		if !ok {
+			break
+		}
+		for _, ref := range bv.Candy {
+			addCandy(ref)
+		}
+		if bv.IsExternalBase {
+			break // its base is an image, not a box: the chain ends here
+		}
+		name = bv.Base
+		if name == "" {
+			name = bv.From
+		}
+	}
+	return out
 }

@@ -410,69 +410,91 @@ func TestProjectMountsFromTree(t *testing.T) {
 	}
 }
 
-// TestBoxMountPoints_OutermostWins proves the box-chain mount-point collection: the outermost box's
-// candy mount point wins over a base box's, and a mount point only the base declares is still
-// collected. Reading the wrong box, or last-wins instead of first-wins, turns the test red.
-func TestBoxMountPoints_OutermostWins(t *testing.T) {
-	uf := &spec.UnifiedFile{Candy: map[string]json.RawMessage{}}
-	uf.SetBox("outer", spec.BoxConfig{Candy: []string{"outer-candy"}, Base: "base"})
-	uf.SetBox("base", spec.BoxConfig{Candy: []string{"base-candy"}})
-	outerBody, err := json.Marshal(spec.Candy{Mount: map[string]spec.MountPoint{
-		"shared": {Path: "/outer", Lease: deploykit.VolumeLeaseExclusive},
-	}})
+// mountView is a resolved candy view whose `volumes` body declares the given mount points, the
+// shape the host's resolved-project envelope carries for every candy.
+func mountView(t *testing.T, name string, mounts map[string]spec.ResolvedCandyMount, included ...spec.CandyRef) spec.CandyView {
+	t.Helper()
+	body, err := json.Marshal(mounts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseBody, err := json.Marshal(spec.Candy{Mount: map[string]spec.MountPoint{
-		"shared":    {Path: "/base", Lease: deploykit.VolumeLeaseShared},
-		"only-base": {Path: "/ob"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	uf.Candy["outer-candy"] = outerBody
-	uf.Candy["base-candy"] = baseBody
+	return spec.CandyView{Name: name, Volumes: body, IncludedCandy: included}
+}
 
-	got, err := boxMountPoints(uf, "outer")
-	if err != nil {
-		t.Fatal(err)
+// stubResolvedProject makes resolvedProjectFor return rp for the rest of the test, so the config
+// path reads the box chain's mount points from a fixed envelope instead of asking a host.
+func stubResolvedProject(t *testing.T, rp *spec.ResolvedProject) {
+	t.Helper()
+	orig := resolvedProjectFor
+	t.Cleanup(func() { resolvedProjectFor = orig })
+	resolvedProjectFor = func(context.Context, *sdk.Executor, string) (*spec.ResolvedProject, error) { return rp, nil }
+}
+
+// TestBoxMountPoints_OutermostWins proves the box-chain mount-point collection: the outermost box's
+// candy mount point wins over a base box's, a mount point only the base declares is still
+// collected, and an unwritten lease takes #MountPoint's default. Reading the wrong box, or
+// last-wins instead of first-wins, turns the test red.
+func TestBoxMountPoints_OutermostWins(t *testing.T) {
+	rp := &spec.ResolvedProject{
+		Boxes: map[string]spec.ResolvedBoxView{
+			"outer": {Name: "outer", Candy: []string{"outer-candy"}, Base: "base"},
+			"base":  {Name: "base", Candy: []string{"base-candy"}},
+		},
+		Candies: map[string]spec.CandyView{
+			"outer-candy": mountView(t, "outer-candy", map[string]spec.ResolvedCandyMount{
+				"shared": {Path: "/outer", Lease: deploykit.VolumeLeaseExclusive},
+			}),
+			"base-candy": mountView(t, "base-candy", map[string]spec.ResolvedCandyMount{
+				"shared":    {Path: "/base", Lease: deploykit.VolumeLeaseShared},
+				"only-base": {Path: "/ob"},
+			}),
+		},
 	}
-	if got["shared"].Lease != deploykit.VolumeLeaseExclusive {
-		t.Errorf("shared lease = %q, want the outermost box's exclusive", got["shared"].Lease)
+	got := boxMountPoints(rp, "outer")
+	if got["shared"].Lease != deploykit.VolumeLeaseExclusive || got["shared"].Path != "/outer" {
+		t.Errorf("shared = %+v, want the outermost box's /outer, exclusive", got["shared"])
 	}
-	if got["shared"].Path != "/outer" {
-		t.Errorf("shared path = %q, want the outermost box's /outer", got["shared"].Path)
+	if got["only-base"].Path != "/ob" || got["only-base"].Lease != deploykit.DefaultVolumeLease {
+		t.Errorf("only-base = %+v, want the base box's /ob with the default lease", got["only-base"])
 	}
-	if got["only-base"].Path != "/ob" {
-		t.Errorf("only-base = %v, want the base box's mount point", got["only-base"])
+	if absent := boxMountPoints(rp, "absent"); len(absent) != 0 {
+		t.Errorf("boxMountPoints(absent) = %v, want empty", absent)
 	}
-	if absent, err := boxMountPoints(uf, "absent"); err != nil || len(absent) != 0 {
-		t.Error("boxMountPoints(absent) should be empty")
+	if none := boxMountPoints(nil, "outer"); len(none) != 0 {
+		t.Errorf("boxMountPoints(nil envelope) = %v, want empty", none)
 	}
 }
 
-// A candy the project discovers or imports is a directory reference, not an inline body: its mount
-// points are read from its manifest.
-func TestBoxMountPoints_ReadsAReferencedCandy(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "candy", "probe")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+// TestBoxMountPoints_ReadsARemotelyComposedCandy proves the case the authored-file reader missed
+// (opencharly/plugin-deploy-pod#158): a candy the box composes by a remote reference is keyed in the
+// envelope by that reference and has no body in the project file, yet its mount point and lease
+// reach the resolver. A candy it includes contributes too, and the walk ends at an external base.
+func TestBoxMountPoints_ReadsARemotelyComposedCandy(t *testing.T) {
+	const remote = "github.com/opencharly/layer-strata/candy/strata"
+	rp := &spec.ResolvedProject{
+		Boxes: map[string]spec.ResolvedBoxView{
+			// The envelope marks the box whose OWN base is an external image, as `box inspect` shows for
+			// a box based on docker.io/library/fedora:43; a same-named entry is never walked to.
+			"strata":                       {Name: "strata", Candy: []string{remote}, Base: "docker.io/cachyos/cachyos-v3", IsExternalBase: true},
+			"docker.io/cachyos/cachyos-v3": {Name: "docker.io/cachyos/cachyos-v3", Candy: []string{"never-read"}},
+		},
+		Candies: map[string]spec.CandyView{
+			remote: mountView(t, remote, map[string]spec.ResolvedCandyMount{
+				"strata-data": {Path: "/data", Lease: deploykit.VolumeLeaseShared},
+			}, "included"),
+			"included":   mountView(t, "included", map[string]spec.ResolvedCandyMount{"cache": {Path: "~/.cache"}}),
+			"never-read": mountView(t, "never-read", map[string]spec.ResolvedCandyMount{"leak": {Path: "/leak"}}),
+		},
 	}
-	manifest := "probe:\n  candy:\n    mount:\n      data:\n        path: /data\n"
-	if err := os.WriteFile(filepath.Join(dir, spec.UnifiedFileName), []byte(manifest), 0o644); err != nil {
-		t.Fatal(err)
+	got := boxMountPoints(rp, "strata")
+	if got["strata-data"].Path != "/data" || got["strata-data"].Lease != deploykit.VolumeLeaseShared {
+		t.Errorf("strata-data = %+v, want /data with the candy's shared lease", got["strata-data"])
 	}
-	uf := &spec.UnifiedFile{RootDir: root, Candy: map[string]json.RawMessage{
-		"probe": json.RawMessage(`{"from":"candy/probe"}`),
-	}}
-	uf.SetBox("outer", spec.BoxConfig{Candy: []string{"probe"}})
-	got, err := boxMountPoints(uf, "outer")
-	if err != nil {
-		t.Fatal(err)
+	if got["cache"].Path != "~/.cache" {
+		t.Errorf("cache = %+v, want the included candy's mount point", got["cache"])
 	}
-	if got["data"].Path != "/data" {
-		t.Errorf("mount points = %v, want data at /data from the candy's manifest", got)
+	if _, leaked := got["leak"]; leaked {
+		t.Error("the walk read past an external base")
 	}
 }
 
@@ -499,14 +521,14 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 	if err := os.WriteFile(src, []byte("payload"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(spec.Candy{Mount: map[string]spec.MountPoint{
-		"data": {Path: "/data", Lease: deploykit.VolumeLeaseExclusive,
-			Pull: []spec.Pull{{"url": "file://" + src, "to": "seed.txt"}}},
-	}})
-	if err != nil {
-		t.Fatal(err)
+	rp := &spec.ResolvedProject{
+		Boxes: map[string]spec.ResolvedBoxView{"outer": {Name: "outer", Candy: []string{"outer-candy"}}},
+		Candies: map[string]spec.CandyView{"outer-candy": mountView(t, "outer-candy", map[string]spec.ResolvedCandyMount{
+			"data": {Path: "/data", Lease: deploykit.VolumeLeaseExclusive,
+				Pull: []spec.Pull{{"url": "file://" + src, "to": "seed.txt"}}},
+		})},
 	}
-	uf.Candy["outer-candy"] = body
+	stubResolvedProject(t, rp)
 
 	orig := loadProjectMounts
 	t.Cleanup(func() { loadProjectMounts = orig })
