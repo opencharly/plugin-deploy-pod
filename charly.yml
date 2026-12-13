@@ -1043,7 +1043,8 @@ check-pod-mount-fill:
             - check: >-
                 ONE WRITER (D-VOL-6): two deployments configure the same `exclusive` volume; the
                 first runs, and starting the second is refused naming both. Configuring the running
-                one again is no second writer. Once the first stops, the second starts.
+                one again is no second writer. Once the first stops, the second starts. A shell of
+                the stopped first holds the volume too, until it ends.
               id: mount-lease-one-writer
               context: [runtime]
               timeout: 1800s
@@ -1065,6 +1066,20 @@ check-pod-mount-fill:
                     ${CHARLY_BIN} config pod-lease-first > .check/lease-reconfig.log 2>&1 || { echo "reconfiguring the running writer was refused"; tail -8 .check/lease-reconfig.log; exit 1; }
                     ${CHARLY_BIN} stop pod-lease-first
                     ${CHARLY_BIN} start pod-lease-second > .check/lease-start3.log 2>&1 || { echo "the second writer cannot start after the first stopped"; tail -8 .check/lease-start3.log; exit 1; }
+                    ${CHARLY_BIN} stop pod-lease-second
+                    # A shell of the stopped first deployment writes the same volume: its one-off container
+                    # holds the lease until it ends.
+                    rm -f .check/shell.in .check/shell.out && mkfifo .check/shell.in .check/shell.out
+                    ${CHARLY_BIN} shell pod-lease-first -c 'echo SHELL-HOLDS; read -r _ || true' < .check/shell.in > .check/shell.out 2> .check/lease-shell.log &
+                    shell_pid=$!
+                    exec 8> .check/shell.in 9< .check/shell.out
+                    line=; while IFS= read -r line <&9; do [ "$line" = SHELL-HOLDS ] && break; done
+                    [ "$line" = SHELL-HOLDS ] || { echo "the shell did not start"; tail -8 .check/lease-shell.log; exit 1; }
+                    if ${CHARLY_BIN} start pod-lease-second > .check/lease-start4.log 2>&1; then echo "a second writer started beside a shell"; exit 1; fi
+                    grep -q '"pod-lease-first (shell)"' .check/lease-start4.log || { echo "the refusal does not name the shell"; tail -5 .check/lease-start4.log; exit 1; }
+                    exec 8>&-
+                    wait "$shell_pid" || { echo "the shell failed"; tail -8 .check/lease-shell.log; exit 1; }
+                    ${CHARLY_BIN} start pod-lease-second > .check/lease-start5.log 2>&1 || { echo "the second writer cannot start after the shell ended"; tail -8 .check/lease-start5.log; exit 1; }
                     ${CHARLY_BIN} stop pod-lease-second
                     ${CHARLY_BIN} deploy del pod-lease-first
                     ${CHARLY_BIN} deploy del pod-lease-second

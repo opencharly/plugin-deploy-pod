@@ -103,6 +103,7 @@ func resolvePodShellPlan(ctx context.Context, ex *sdk.Executor, box, instance st
 	}
 	workDir := deploykit.ResolveWorkingDir(volumes, bindMounts, home, box, instance)
 	argv := buildShellArgs(sel.Target, imageRef, uid, gid, ports, volumes, bindMounts, grant.NVIDIA, command, rt.BindAddress, envVars, security, workDir, opts.Interactive, resolvedNetwork)
+	argv = leasedShell(box, instance, img.leaseLocks, argv)
 	return &spec.PodLiveStdioPlan{Script: hostAttachScript(argv, opts.WrapPTY)}, nil
 }
 
