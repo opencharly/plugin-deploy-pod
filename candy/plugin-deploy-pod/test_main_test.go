@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/opencharly/sdk/kit"
 )
 
 // TestMain gives this package the same per-run XDG_CONFIG_HOME override charly's own TestMain
@@ -26,6 +28,9 @@ import (
 // length: kit.DeployConfigEnv wins unconditionally when non-empty, so setting it package-wide
 // would shadow (and collapse into one shared file) every test that isolates via its own
 // XDG_CONFIG_HOME. XDG_CONFIG_HOME composes with both mechanisms.
+//
+// The host's own charly variables are cleared for the same reason: an exported one wins over that
+// temp dir and over every test's own, and the suite would write the document or the root it names.
 func TestMain(m *testing.M) {
 	configHomeDir, err := os.MkdirTemp("", "charly-deploypod-test-xdg-config-home-")
 	if err != nil {
@@ -36,6 +41,15 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(configHomeDir)
 		fmt.Fprintf(os.Stderr, "TestMain: set XDG_CONFIG_HOME: %v\n", err)
 		os.Exit(1)
+	}
+
+	// The deploy document, then the charly override of each D-STORE-1 root.
+	for _, name := range []string{kit.DeployConfigEnv, "CHARLY_CONFIG_HOME", "CHARLY_DATA_HOME", "CHARLY_STATE_HOME", "CHARLY_CACHE_HOME", "CHARLY_RUNTIME_DIR"} {
+		if err := os.Unsetenv(name); err != nil {
+			_ = os.RemoveAll(configHomeDir)
+			fmt.Fprintf(os.Stderr, "TestMain: unset %s: %v\n", name, err)
+			os.Exit(1)
+		}
 	}
 
 	// os.Exit runs no deferred calls, so the cleanup happens around the captured m.Run().
