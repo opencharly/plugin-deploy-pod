@@ -918,12 +918,14 @@ pod-lease-second:
 # An encrypted mount of a deployment the bed configures in direct mode.
 pod-direct-encrypted:
     pod:
-        description: an encrypted mount configured in direct mode
+        description: encrypted mounts configured in direct mode, one of them with a pull
         image: mount-fill-image
         disposable: true
         mount:
             vault:
                 path: /vault
+                type: encrypted
+            data:
                 type: encrypted
 
 mount-fill-template:
@@ -1113,7 +1115,8 @@ check-pod-mount-fill:
             - check: >-
                 ENCRYPTED IN DIRECT MODE: `config` initialises and mounts an encrypted volume before
                 it runs the container, so what is written there is encrypted, and configuring
-                again keeps it.
+                again keeps it. A mount point's `pull:` fills the mounted plaintext (D-PULL-1),
+                so nothing of it stays on disk once the volume is unmounted.
               id: mount-direct-encrypted
               context: [runtime]
               timeout: 1800s
@@ -1130,17 +1133,22 @@ check-pod-mount-fill:
                     ${CHARLY_BIN} settings set run_mode direct > .check/enc-settings.log 2>&1
                     ${CHARLY_BIN} settings set secret_backend config >> .check/enc-settings.log 2>&1
                     plain="$XDG_RUNTIME_DIR/charly/volume/pod-direct-encrypted--vault"
+                    pulled="$XDG_RUNTIME_DIR/charly/volume/pod-direct-encrypted--data"
                     ${CHARLY_BIN} config pod-direct-encrypted --password auto > .check/enc-config1.log 2>&1 || { tail -8 .check/enc-config1.log; exit 1; }
                     podman exec charly-pod-direct-encrypted mountpoint /vault
                     mountpoint "$plain"
+                    mountpoint "$pulled"
+                    podman exec charly-pod-direct-encrypted cat /data/seed.txt > .check/enc-pulled.txt
+                    cmp .check/enc-pulled.txt /var/tmp/charly-check-mount-fill/payload.txt
                     podman exec charly-pod-direct-encrypted sh -c 'echo kept > /vault/probe'
                     ${CHARLY_BIN} config pod-direct-encrypted --password auto > .check/enc-config2.log 2>&1 || { tail -8 .check/enc-config2.log; exit 1; }
                     podman exec charly-pod-direct-encrypted grep -x kept /vault/probe
                     ${CHARLY_BIN} stop pod-direct-encrypted
                     ${CHARLY_BIN} config unmount pod-direct-encrypted > .check/enc-unmount.log 2>&1 || { tail -8 .check/enc-unmount.log; exit 1; }
-                    if mountpoint -q "$plain"; then echo "the plaintext is still mounted"; exit 1; fi
+                    if mountpoint -q "$plain" || mountpoint -q "$pulled"; then echo "a plaintext is still mounted"; exit 1; fi
+                    test ! -e "$pulled/seed.txt" || { echo "the pulled file is on disk unencrypted"; exit 1; }
                     ${CHARLY_BIN} deploy del pod-direct-encrypted
-                    rmdir "$plain"
+                    rmdir "$plain" "$pulled"
                     echo MOUNT-DIRECT-ENCRYPTED-OK
             - check: the disposable deploy is removed so the bed leaves nothing running
               id: mount-fill-cleaned-up

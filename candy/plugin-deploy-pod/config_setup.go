@@ -599,8 +599,8 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// Primaries leg + the strict loadDeployForWrite reader), not over the deleted "deploy-config-save-state" host seam.
 	deploySaveState(ctx, ex, c.Box, c.Instance, saveInput)
 
-	// Encrypted volumes are initialised and mounted through verb:enc, and an empty one is then
-	// filled: D-VOL-7's content reaches the plaintext while it is mounted.
+	// Encrypted volumes are initialised and mounted through verb:enc, and then filled: the
+	// D-VOL-7 content and the D-PULL-1 rows reach the plaintext while it is mounted.
 	ensureEncrypted := func() error {
 		if len(encryptedDirs) == 0 {
 			return nil
@@ -614,7 +614,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 				return fmt.Errorf("setting up encrypted volumes: %w", err)
 			}
 		}
-		return mounts.seedEncrypted()
+		return mounts.fillEncrypted(ctx)
 	}
 
 	if rt.RunMode == "direct" {

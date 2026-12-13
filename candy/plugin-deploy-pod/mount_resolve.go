@@ -57,9 +57,10 @@ type boxSeed struct {
 	Meta     *spec.BoxMetadata
 }
 
-// seedEncrypted fills the encrypted-backed mounts whose plaintext directory is mounted: the
-// caller runs the encrypted-volume plan first.
-func (d *deployMounts) seedEncrypted() error {
+// fillEncrypted fills the encrypted-backed mounts, whose plaintext directory is mounted: the
+// caller runs the encrypted-volume plan first. Each `from:` fill comes before the `pull:` rows,
+// and every background row completes here, while the plaintext is still mounted.
+func (d *deployMounts) fillEncrypted(ctx context.Context) error {
 	if d == nil {
 		return nil
 	}
@@ -68,7 +69,19 @@ func (d *deployMounts) seedEncrypted() error {
 			return err
 		}
 	}
+	for _, p := range d.encryptedPulls {
+		run, err := deploykit.RunVolumePull(ctx, p.req)
+		if err := errors.Join(err, run.Wait(ctx)); err != nil {
+			return fmt.Errorf("mount %q: %w", p.key, err)
+		}
+	}
 	return nil
+}
+
+// encryptedPull is the `pull:` of one encrypted-backed mount.
+type encryptedPull struct {
+	key string
+	req deploykit.VolumePullRequest
 }
 
 // deployMounts is a deployment's `mount:` map resolved: the rendered engine mount values, the
@@ -89,6 +102,9 @@ type deployMounts struct {
 	// encryptedSeeds are the encrypted-backed mounts whose box content is filled after the
 	// encrypted-volume plan has mounted their plaintext directory.
 	encryptedSeeds []deploykit.VolumeFill
+	// encryptedPulls are the `pull:` rows of the encrypted-backed mounts, which run after the
+	// seeds, into the mounted plaintext.
+	encryptedPulls []encryptedPull
 	// targets are the guest paths the map's mounts render at, expanded to absolute paths: the
 	// guest paths no other surface may mount.
 	targets []string
@@ -346,13 +362,19 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		}
 
 		if len(mp.Pull) > 0 {
-			run, e := runMountPull(ctx, rc, key, realName, backing, source, target, mp.Pull)
+			req, e := rc.pullRequest(key, realName, backing, source, target, mp.Pull)
 			if e != nil {
 				return nil, e
 			}
-			if run != nil {
-				out.pulls = append(out.pulls, run)
+			if backing == deploykit.VolumeBackingEncrypted {
+				out.encryptedPulls = append(out.encryptedPulls, encryptedPull{key: key, req: req})
+				continue
 			}
+			run, e := deploykit.RunVolumePull(ctx, req)
+			if e != nil {
+				return nil, e
+			}
+			out.pulls = append(out.pulls, run)
 		}
 	}
 	return out, nil
@@ -389,13 +411,13 @@ func expandHostPath(p string) (string, error) {
 	return os.ExpandEnv(p), nil
 }
 
-// runMountPull fills a mount's volume from its `pull:` rows (D-PULL-1). The fill writes host-side,
-// so it runs for a bind backing, whose content is the host directory itself. A named engine volume
-// has no host root exposed by the SDK, and an encrypted volume's plaintext mount is established
-// after config, so a `pull:` on either is refused — never a silent no-op.
-func runMountPull(ctx context.Context, rc mountResolveContext, key, realName, backing, source, target string, rows []spec.Pull) (*deploykit.VolumePullRun, error) {
-	if backing != deploykit.VolumeBackingBind {
-		return nil, fmt.Errorf("mount %q: a pull: on a %q-backed volume cannot be filled host-side (%s); a bind-backed mount fills", key, backing, pullGap(backing))
+// pullRequest is the fill a mount's `pull:` rows ask for (D-PULL-1), written into `source`, the
+// volume's host directory: a bind mount's directory, or an encrypted volume's plaintext, which
+// holds content only while it is mounted. A named engine volume has no host directory the plugin
+// can write, so a `pull:` on one is refused — never a silent no-op.
+func (rc mountResolveContext) pullRequest(key, realName, backing, source, target string, rows []spec.Pull) (deploykit.VolumePullRequest, error) {
+	if backing == deploykit.VolumeBackingNamed {
+		return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: a pull: on a named engine volume cannot be filled (it has no host directory to write); a bind or encrypted mount fills", key)
 	}
 	env := rc.PullEnv
 	env.VolumeRoot = source
@@ -403,20 +425,7 @@ func runMountPull(ctx context.Context, rc mountResolveContext, key, realName, ba
 	if env.LockRoot == "" {
 		env.LockRoot = rc.StateDir
 	}
-	return deploykit.RunVolumePull(ctx, deploykit.VolumePullRequest{
-		VolumeName: realName,
-		Entries:    rows,
-		Env:        env,
-	})
-}
-
-// pullGap names why a non-bind backing's pull cannot run, so the operator reads the reason, not a
-// generic refusal.
-func pullGap(backing string) string {
-	if backing == deploykit.VolumeBackingEncrypted {
-		return "the encrypted plaintext mount is established after config, so the fill has no root"
-	}
-	return "a named engine volume's host root is not exposed by the SDK"
+	return deploykit.VolumePullRequest{VolumeName: realName, Entries: rows, Env: env}, nil
 }
 
 // effectiveLeaseMode is the lease mode a writer takes: the mount point's declared `lease`, else the
