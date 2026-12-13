@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -226,19 +227,64 @@ func TestResolveDeployMounts_PullBackgroundAwaited(t *testing.T) {
 	}
 }
 
-// TestResolveDeployMounts_PullRefusedOnNamed proves a pull on a backing the plugin cannot fill
-// host-side is refused LOUDLY, never a silent no-op.
+// TestResolveDeployMounts_PullRefusedOnNamed proves a pull on a volume with no host directory is
+// refused LOUDLY, never a silent no-op.
 func TestResolveDeployMounts_PullRefusedOnNamed(t *testing.T) {
 	f := newMountResolveFixture(t)
 	rows := []spec.Pull{{"url": "file:///nowhere", "to": "x"}}
-	for name, mount := range map[string]spec.Mount{
-		"named":     {Path: "/data"},
-		"encrypted": {Path: "/secret", Type: "encrypted"},
-	} {
-		_, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"data": mount}, map[string]spec.MountPoint{"data": {Pull: rows}}, false))
-		if err == nil {
-			t.Errorf("%s: pull resolved with no error, want a loud refusal", name)
-		}
+	_, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"data": {Path: "/data", Type: "volume"}}, map[string]spec.MountPoint{"data": {Pull: rows}}, false))
+	if err == nil || !strings.Contains(err.Error(), "named engine volume") {
+		t.Errorf("err = %v, want the refusal naming the named engine volume", err)
+	}
+}
+
+// TestResolveDeployMounts_EncryptedPullWaitsForTheMount proves an encrypted mount's pull writes
+// nothing while the mounts resolve — the plaintext is not mounted yet — and fills once the caller
+// has mounted it.
+func TestResolveDeployMounts_EncryptedPullWaitsForTheMount(t *testing.T) {
+	f := newMountResolveFixture(t)
+	src := filepath.Join(t.TempDir(), "weights")
+	if err := os.WriteFile(src, []byte("w"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows := []spec.Pull{{"url": "file://" + src, "to": "weights"}}
+	got, err := resolveDeployMounts(context.Background(), f.ctx(map[string]spec.Mount{"s": {Path: "/s", Type: "encrypted"}}, map[string]spec.MountPoint{"s": {Pull: rows}}, false))
+	if err != nil {
+		t.Fatalf("resolveDeployMounts: %v", err)
+	}
+	defer got.release()
+	if len(got.encryptedDirs) != 1 {
+		t.Fatalf("encryptedDirs = %q, want one", got.encryptedDirs)
+	}
+	dest := filepath.Join(got.encryptedDirs[0], "weights")
+	if _, err := os.Stat(dest); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stat %s at resolve = %v, want nothing written before the mount", dest, err)
+	}
+	if err := got.fillEncrypted(context.Background()); err != nil {
+		t.Fatalf("fillEncrypted: %v", err)
+	}
+	if b, err := os.ReadFile(dest); err != nil || string(b) != "w" {
+		t.Fatalf("read %s = %q, %v; want the pulled file", dest, b, err)
+	}
+}
+
+// TestResolveDeployMounts_EncryptedPullReportsItsBackgroundRows proves the fill waits for a
+// background row: its failure is the fill's failure, so no unmount or start runs ahead of it.
+func TestResolveDeployMounts_EncryptedPullReportsItsBackgroundRows(t *testing.T) {
+	f := newMountResolveFixture(t)
+	rc := f.ctx(map[string]spec.Mount{"s": {Path: "/s", Type: "encrypted"}}, map[string]spec.MountPoint{"s": {Pull: []spec.Pull{
+		{"command": "fetch", "guard": map[string]any{"creates": "/s/done"}, "background": true},
+	}}}, false)
+	rc.PullEnv.RunCommand = func(context.Context, string, string) (string, string, int, error) {
+		return "", "no such model", 3, nil
+	}
+	got, err := resolveDeployMounts(context.Background(), rc)
+	if err != nil {
+		t.Fatalf("resolveDeployMounts: %v", err)
+	}
+	defer got.release()
+	if err := got.fillEncrypted(context.Background()); err == nil || !strings.Contains(err.Error(), "no such model") {
+		t.Fatalf("fillEncrypted = %v, want the background row's failure", err)
 	}
 }
 
