@@ -1,14 +1,13 @@
 package deploypod
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -174,9 +173,6 @@ func TestResolveDeployMounts_PullFillsBindNoClobber(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve with pull: %v", err)
 	}
-	if err := got.waitPulls(context.Background()); err != nil {
-		t.Fatalf("waitPulls: %v", err)
-	}
 	got.release()
 	filled := filepath.Join(f.dataHome, "volume", "app--data", "seed.txt")
 	if b, err := os.ReadFile(filled); err != nil || string(b) != "payload" {
@@ -191,39 +187,9 @@ func TestResolveDeployMounts_PullFillsBindNoClobber(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second resolve: %v", err)
 	}
-	if err := again.waitPulls(context.Background()); err != nil {
-		t.Fatalf("second waitPulls: %v", err)
-	}
 	again.release()
 	if b, _ := os.ReadFile(filled); string(b) != "payload" {
 		t.Fatalf("no-clobber broken: content=%q want payload", b)
-	}
-}
-
-// TestResolveDeployMounts_PullBackgroundAwaited proves a background command row runs after the
-// volume exists and that waitPulls blocks until it completes — the caller must not start the
-// container on a half-filled volume.
-func TestResolveDeployMounts_PullBackgroundAwaited(t *testing.T) {
-	f := newMountResolveFixture(t)
-	marker := filepath.Join(f.dataHome, "volume", "app--data", "bg-done")
-	rows := []spec.Pull{{
-		"command":    "sh -c 'echo bg > " + marker + "'",
-		"guard":      map[string]any{"creates": "/data/bg-done"},
-		"background": true,
-		"timeout":    "10s",
-	}}
-	rc := f.ctx(map[string]spec.Mount{"data": {Path: "/data", Type: "bind"}}, map[string]spec.MountPoint{"data": {Pull: rows}}, false)
-	rc.PullEnv.RunCommand = testShell
-	got, err := resolveDeployMounts(context.Background(), rc)
-	if err != nil {
-		t.Fatalf("resolve background pull: %v", err)
-	}
-	if err := got.waitPulls(context.Background()); err != nil {
-		t.Fatalf("waitPulls: %v", err)
-	}
-	got.release()
-	if _, err := os.Stat(marker); err != nil {
-		t.Fatalf("background fill did not complete before waitPulls returned: %v", err)
 	}
 }
 
@@ -263,19 +229,6 @@ func TestResolveDeployMounts_PullOnNamed(t *testing.T) {
 	}
 }
 
-// TestResolveDeployMounts_CommandPullRefusedOnNamed proves a command row, which runs on the host,
-// is refused on a volume the host cannot write.
-func TestResolveDeployMounts_CommandPullRefusedOnNamed(t *testing.T) {
-	f := newMountResolveFixture(t)
-	recordSeeds(t)
-	rc := seedCtx(f, map[string]spec.Mount{"data": {Path: "/data", Type: "volume"}})
-	rc.MountPoints = map[string]spec.MountPoint{"data": {Pull: []spec.Pull{{"command": "fetch", "guard": map[string]any{"creates": "/data/done"}}}}}
-	_, err := resolveDeployMounts(context.Background(), rc)
-	if err == nil || !strings.Contains(err.Error(), "cannot write a named engine volume") {
-		t.Errorf("err = %v, want the refusal of the command row", err)
-	}
-}
-
 // TestResolveDeployMounts_EncryptedPullWaitsForTheMount proves an encrypted mount's pull writes
 // nothing while the mounts resolve — the plaintext is not mounted yet — and fills once the caller
 // has mounted it.
@@ -303,26 +256,6 @@ func TestResolveDeployMounts_EncryptedPullWaitsForTheMount(t *testing.T) {
 	}
 	if b, err := os.ReadFile(dest); err != nil || string(b) != "w" {
 		t.Fatalf("read %s = %q, %v; want the pulled file", dest, b, err)
-	}
-}
-
-// TestResolveDeployMounts_EncryptedPullReportsItsBackgroundRows proves the fill waits for a
-// background row: its failure is the fill's failure, so no unmount or start runs ahead of it.
-func TestResolveDeployMounts_EncryptedPullReportsItsBackgroundRows(t *testing.T) {
-	f := newMountResolveFixture(t)
-	rc := f.ctx(map[string]spec.Mount{"s": {Path: "/s", Type: "encrypted"}}, map[string]spec.MountPoint{"s": {Pull: []spec.Pull{
-		{"command": "fetch", "guard": map[string]any{"creates": "/s/done"}, "background": true},
-	}}}, false)
-	rc.PullEnv.RunCommand = func(context.Context, string, string) (string, string, int, error) {
-		return "", "no such model", 3, nil
-	}
-	got, err := resolveDeployMounts(context.Background(), rc)
-	if err != nil {
-		t.Fatalf("resolveDeployMounts: %v", err)
-	}
-	defer got.release()
-	if err := got.fillEncrypted(context.Background()); err == nil || !strings.Contains(err.Error(), "no such model") {
-		t.Fatalf("fillEncrypted = %v, want the background row's failure", err)
 	}
 }
 
@@ -381,8 +314,8 @@ func TestResolveDeployMounts_RenderOnly(t *testing.T) {
 	if len(got.encryptedDirs) != 1 || !strings.HasPrefix(got.encryptedDirs[0], f.runtimeDir) {
 		t.Errorf("encryptedDirs = %q, want the one plaintext dir under %s", got.encryptedDirs, f.runtimeDir)
 	}
-	if len(got.leases) != 0 || len(got.pulls) != 0 {
-		t.Errorf("render-only held %d lease(s) and %d fill(s), want none", len(got.leases), len(got.pulls))
+	if len(got.leases) != 0 || len(got.fill) != 0 {
+		t.Errorf("render-only held %d lease(s) and planned %d fill(s), want none", len(got.leases), len(got.fill))
 	}
 	if _, err := os.Stat(filepath.Join(f.dataHome, "volume", "other--dir")); !os.IsNotExist(err) {
 		t.Errorf("render-only created the bind source (stat err = %v), want no directory", err)
@@ -459,21 +392,6 @@ func TestExpandHostPath(t *testing.T) {
 	if _, err := expandHostPath(""); err == nil {
 		t.Error("expandHostPath(\"\") should error")
 	}
-}
-
-// testShell is a PullEnv.RunCommand for command-arm tests.
-func testShell(ctx context.Context, command, _ string) (string, string, int, error) {
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	err := cmd.Run()
-	code := 0
-	if exitErr, ok := err.(*exec.ExitError); ok {
-		code = exitErr.ExitCode()
-		err = nil
-	}
-	return out.String(), "", code, err
 }
 
 // mountView is a resolved candy view whose `volumes` body declares the given mount points, the
@@ -609,9 +527,6 @@ func TestResolveDeployMountsForConfig_WiresProjectBoxPointsAndRoots(t *testing.T
 		t.Fatalf("resolveDeployMountsForConfig(): %v", err)
 	}
 	defer got.release()
-	if err := got.waitPulls(context.Background()); err != nil {
-		t.Fatalf("waitPulls: %v", err)
-	}
 
 	wantPrefix := filepath.Join(f.dataHome, "volume", "data") + ":/data"
 	if len(got.args) != 1 || !strings.HasPrefix(got.args[0], wantPrefix) {
@@ -704,5 +619,32 @@ func TestDeployBoxProject_ReadsAnImportedBox(t *testing.T) {
 	dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{"d": {Image: "repo.app"}}}
 	if rp, base, err := deployBoxProject(context.Background(), nil, dc, uf, "d", ""); err != nil || rp != imported || base != "repo.app" || reads != 0 {
 		t.Errorf("a box the project holds: base %q, local reads %d, err %v", base, reads, err)
+	}
+}
+
+// TestResolveDeployMounts_CommandRowsRunInTheDeployment proves a writable mount with a command row
+// runs none of its rows at configuration — not even the url before it — and hands all of them, in
+// order, to the deployment's fill, on every backing.
+func TestResolveDeployMounts_CommandRowsRunInTheDeployment(t *testing.T) {
+	rows := []spec.Pull{
+		{"url": "file:///nowhere", "to": "weights"},
+		{"command": "fetch", "guard": map[string]any{"creates": "/data/done"}},
+	}
+	for _, backing := range []string{"", "volume", "encrypted"} {
+		f := newMountResolveFixture(t)
+		recordSeeds(t)
+		rc := seedCtx(f, map[string]spec.Mount{"data": {Path: "/data", Type: backing}})
+		rc.MountPoints = map[string]spec.MountPoint{"data": {Pull: rows}}
+		got, err := resolveDeployMounts(context.Background(), rc)
+		if err != nil {
+			t.Fatalf("%q: resolveDeployMounts: %v", backing, err)
+		}
+		got.release()
+		if len(got.fill) != 1 || got.fill[0].Path != "/data" || got.fill[0].Volume == "" || !reflect.DeepEqual(got.fill[0].Pull, rows) {
+			t.Errorf("%q: fill = %+v, want both rows of /data", backing, got.fill)
+		}
+		if len(got.encryptedPulls) != 0 {
+			t.Errorf("%q: the rows also run at configuration", backing)
+		}
 	}
 }

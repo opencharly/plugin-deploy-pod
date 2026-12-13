@@ -383,8 +383,12 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 	defer mounts.release()
-	if err := mounts.waitPulls(ctx); err != nil {
-		return fmt.Errorf("filling a mount's volume: %w", err)
+	if rt.RunMode == "systemd-unit" && len(mounts.fill) > 0 {
+		return fmt.Errorf("a command pull: runs from the deployment's unit, and the unit run_mode=systemd-unit renders does not run it; use run_mode=quadlet or direct")
+	}
+	hasFill, fillTimeout, err := writeMountFill(c.Box, c.Instance, mounts.fill)
+	if err != nil {
+		return err
 	}
 	security.Mounts = append(withoutRendered(security.Mounts, mounts), mounts.args...)
 
@@ -579,6 +583,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		Entrypoint: kit.ResolveEntrypointFromMeta(&meta), Secrets: provisioned, CharlyBin: charlyBin, CharlyEnv: charlyEnv,
 		EncryptedDirs: encryptedDirs, KeyringBackend: isKeyring, LeaseLocks: mounts.leaseLocks,
 		PodName: podName, Sidecar: resolvedSidecars,
+		MountFill: hasFill, MountFillTimeout: fillTimeout,
 	}
 	if quadletEnvFile != "" {
 		qcfg.Env = append([]string{}, globalEnv...)
@@ -626,7 +631,13 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		// The launch takes the leases for the container's lifetime, so this config lets go of
 		// its own first.
 		mounts.release()
-		return runConfigDirect(rt, sel, qcfg, bindMounts, resolvedSidecars, tunnelCfg)
+		if err := runConfigDirect(rt, sel, qcfg, bindMounts, resolvedSidecars, tunnelCfg); err != nil {
+			return err
+		}
+		if hasFill {
+			return runMountFill(charlyBin, c.Box, c.Instance)
+		}
+		return nil
 	}
 
 	if rt.RunMode == "systemd-unit" {

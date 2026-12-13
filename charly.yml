@@ -677,7 +677,7 @@ pdp-nested-volumes:
             Declares the parent's `project` container path for the host-build fixture: the layer
             owns the path (D-VOL-1); the deploy places only the bind's host (D-VOL-2).
         candy:
-            - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
+            - '@github.com/opencharly/layer-supervisord:v2026.338.0850'
         mount:
             project:
                 path: /workspace
@@ -696,7 +696,7 @@ pdp-nested-parent-box:
         distro: [fedora:43, fedora]
         build: [rpm]
         candy:
-            - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
+            - '@github.com/opencharly/layer-supervisord:v2026.338.0850'
             - '@github.com/opencharly/layer-container-nesting:v2026.321.0754'
             - pdp-nested-volumes
         plan:
@@ -713,7 +713,7 @@ pdp-nested-child-box:
         distro: [fedora:43, fedora]
         build: [rpm]
         candy:
-            - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
+            - '@github.com/opencharly/layer-supervisord:v2026.338.0850'
         plan:
             - check: fixture
               id: fixture
@@ -932,6 +932,59 @@ pod-named-pull:
                 type: volume
             skel:
                 type: volume
+
+# A `command` pull that runs in the deployment, after a service that takes a while to be running.
+mount-command-fixture:
+    candy:
+        description: |-
+            Test fixture for the mount-fill bed: a mount point whose `pull:` runs a command of the box
+            after its service is running, behind a url row. Not an installable layer.
+        distro:
+            fedora:
+                package:
+                    - coreutils
+        mount:
+            cmd:
+                path: /var/lib/cmd
+                writable: true
+                pull:
+                    - url: file:///var/tmp/charly-check-mount-fill/payload.txt
+                      to: seed.txt
+                    - command: supervisorctl status cmd-slow > /var/lib/cmd/done && cat /var/lib/cmd/seed.txt >> /var/lib/cmd/done
+                      guard: {creates: /var/lib/cmd/done}
+                      after: [cmd-slow]
+        service:
+            - name: cmd-slow
+              exec: /usr/bin/sleep infinity
+              restart: always
+              start_sec: 5
+              enable: true
+              scope: system
+        plan:
+            - check: the fixture declares the command mount point
+              id: command-fixture
+              context: [build]
+              file:
+                  path: /var/lib/cmd/fixture-marker
+                  exists: false
+
+mount-command-image:
+    candy:
+        description: |-
+            Fixture image for the command-pull step: the fedora base, supervisord and the candy that
+            declares the service and the mount point's command pull.
+        base: docker.io/library/fedora:43
+        build: [rpm]
+        distro: [fedora:43, fedora]
+        candy:
+            - '@github.com/opencharly/layer-supervisord:v2026.338.0850'
+            - mount-command-fixture
+
+pod-command:
+    pod:
+        description: a deployment whose volume a command of its box fills
+        image: mount-command-image
+        disposable: true
 
 # An encrypted mount of a deployment the bed configures in direct mode.
 pod-direct-encrypted:
@@ -1219,6 +1272,41 @@ check-pod-mount-fill:
                     ${CHARLY_BIN} deploy del pod-named-pull
                     drop
                     echo MOUNT-NAMED-PULL-OK
+            - check: >-
+                COMMAND PULL: the url row and then the box's command fill the volume in the running
+                deployment, the command only once the service it names is running, at `start` and
+                again when systemd alone restarts the unit, as at boot.
+              id: mount-command-pull
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-COMMAND-PULL-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    # A removed deployment keeps its bind volume, and a file left there would satisfy the
+                    # command's guard: this bed's own volume starts empty.
+                    vol="$HOME/.local/share/charly/volume/pod-command--cmd"
+                    if [ -d "$vol" ]; then find "$vol" -mindepth 1 -delete; fi
+                    ${CHARLY_BIN} box build mount-command-image > .check/cmd-build.log 2>&1 || { tail -8 .check/cmd-build.log; exit 1; }
+                    ${CHARLY_BIN} config pod-command > .check/cmd-config.log 2>&1 || { tail -8 .check/cmd-config.log; exit 1; }
+                    unit="$HOME/.config/containers/systemd/charly-pod-command.container"
+                    grep -q '^ExecStartPost=.* config fill pod-command' "$unit" || { echo "the unit runs no fill"; cat "$unit"; exit 1; }
+                    ${CHARLY_BIN} start pod-command > .check/cmd-start.log 2>&1 || { tail -20 .check/cmd-start.log; journalctl --user -u charly-pod-command.service -n 20 --no-pager; exit 1; }
+                    c=charly-pod-command
+                    podman exec "$c" cat /var/lib/cmd/done > .check/cmd-done.txt
+                    grep -q 'cmd-slow.*RUNNING' .check/cmd-done.txt || { echo "the command ran before its service was running"; cat .check/cmd-done.txt; exit 1; }
+                    grep -q mount-fill-payload .check/cmd-done.txt || { echo "the url row did not run first"; cat .check/cmd-done.txt; exit 1; }
+                    podman exec "$c" sh -c 'rm /var/lib/cmd/done'
+                    systemctl --user restart charly-pod-command.service
+                    podman exec "$c" grep -c 'cmd-slow.*RUNNING' /var/lib/cmd/done || { echo "a restart by systemd alone did not fill"; exit 1; }
+                    ${CHARLY_BIN} stop pod-command
+                    ${CHARLY_BIN} deploy del pod-command
+                    test ! -e "$HOME/.local/state/charly/fill/charly-pod-command.json" || { echo "a removed deployment kept its fill plan"; exit 1; }
+                    echo MOUNT-COMMAND-PULL-OK
             - check: the disposable deploy is removed so the bed leaves nothing running
               id: mount-fill-cleaned-up
               context: [runtime]
