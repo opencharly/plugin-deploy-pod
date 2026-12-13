@@ -38,7 +38,7 @@ func TestResolveDeployPublications_NilOverlaySiblingsDeriveDistinctPorts(t *test
 	var dc *deploykit.DeployConfig // nil: no per-host overlay yet — a fresh bed's first config
 
 	key1 := spec.DeployKey("check-tunnel-pod", "")
-	r1, err := resolveDeployPublications(context.Background(), ex, &dc, key1, meta, map[string]spec.Publication{"web": {}})
+	r1, err := resolveDeployPublications(context.Background(), ex, &dc, "check-tunnel-pod", "", meta, map[string]spec.Publication{"web": {}})
 	if err != nil {
 		t.Fatalf("resolveDeployPublications() [first call, nil overlay] error = %v", err)
 	}
@@ -49,8 +49,7 @@ func TestResolveDeployPublications_NilOverlaySiblingsDeriveDistinctPorts(t *test
 		t.Fatalf("dc.Deploy[%q].Publication = %+v, want the recorded derived publication %+v", key1, dc.Deploy[key1].Publication, r1)
 	}
 
-	key2 := spec.DeployKey("check-stepkind-emit-pod", "")
-	r2, err := resolveDeployPublications(context.Background(), ex, &dc, key2, meta, map[string]spec.Publication{"web": {}})
+	r2, err := resolveDeployPublications(context.Background(), ex, &dc, "check-stepkind-emit-pod", "", meta, map[string]spec.Publication{"web": {}})
 	if err != nil {
 		t.Fatalf("resolveDeployPublications() [second call, sibling key, same dc] error = %v", err)
 	}
@@ -75,7 +74,7 @@ func TestResolveDeployPublications_NilDcPointerSelfHeals(t *testing.T) {
 
 	var dc *deploykit.DeployConfig
 	key := spec.DeployKey("check-preempt-arbiter-pod", "")
-	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, map[string]spec.Publication{"web": {}}); err != nil {
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, "check-preempt-arbiter-pod", "", meta, map[string]spec.Publication{"web": {}}); err != nil {
 		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	if dc == nil || dc.Deploy == nil {
@@ -95,8 +94,7 @@ func TestResolveDeployPublications_NoEndpointsIsNoop(t *testing.T) {
 	meta := &spec.BoxMetadata{}
 
 	var dc *deploykit.DeployConfig
-	key := spec.DeployKey("check-addcandy-pod", "")
-	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, nil); err != nil {
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, "check-addcandy-pod", "", meta, nil); err != nil {
 		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
 	if saveStub.called {
@@ -115,8 +113,7 @@ func TestResolveDeployPublications_EmptyPublishPublishesNothing(t *testing.T) {
 	meta := &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 8080, Transport: "tcp"}}}
 
 	var dc *deploykit.DeployConfig
-	key := spec.DeployKey("check-empty-publish-pod", "")
-	got, err := resolveDeployPublications(context.Background(), ex, &dc, key, meta, nil)
+	got, err := resolveDeployPublications(context.Background(), ex, &dc, "check-empty-publish-pod", "", meta, nil)
 	if err != nil {
 		t.Fatalf("resolveDeployPublications() error = %v", err)
 	}
@@ -154,7 +151,7 @@ func TestEnsureDeployEntryImage_FirstConfigStaysWritable(t *testing.T) {
 	}
 
 	// The writers that follow in the same run must preserve it.
-	if _, err := resolveDeployPublications(context.Background(), ex, &dc, key, &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 2283, Transport: "tcp"}}}, map[string]spec.Publication{"web": {}}); err != nil {
+	if _, err := resolveDeployPublications(context.Background(), ex, &dc, "nrgenproof", "", &spec.BoxMetadata{Endpoint: map[string]spec.Endpoint{"web": {Port: 2283, Transport: "tcp"}}}, map[string]spec.Publication{"web": {}}); err != nil {
 		t.Fatalf("resolveDeployPublications() after ensure error = %v", err)
 	}
 	entry = dc.Deploy[key]

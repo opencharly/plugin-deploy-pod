@@ -310,11 +310,16 @@ func ensureDeployEntryImage(ctx context.Context, ex *sdk.Executor, dc **deployki
 // cycle, against a freshly-read overlay — not just the write — because a derived or `auto` port is
 // chosen against every other deployment's recorded ports, so resolving against the caller's
 // minutes-old snapshot could hand two concurrently-configuring beds one port.
-func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deploykit.DeployConfig, key string, meta *spec.BoxMetadata, cli map[string]spec.Publication) (map[string]spec.PublicationRecord, error) {
+func resolveDeployPublications(ctx context.Context, ex *sdk.Executor, dc **deploykit.DeployConfig, box, instance string, meta *spec.BoxMetadata, cli map[string]spec.Publication) (map[string]spec.PublicationRecord, error) {
+	key := spec.DeployKey(box, instance)
+	project, err := loadProjectPublish(ctx, ex, box, instance)
+	if err != nil {
+		return nil, fmt.Errorf("resolving the project-declared publish map: %w", err)
+	}
 	var realized map[string]spec.PublicationRecord
 	fresh, err := mutateDeploy(ctx, ex, "charly config publish", func(d *deploykit.DeployConfig) (bool, error) {
 		entry := d.Deploy[key]
-		publish := deploykit.DeploymentPublish(entry.Publish, cli)
+		publish := deploykit.DeploymentPublish(project, deploykit.DeploymentPublish(entry.Publish, cli))
 		if len(publish) == 0 {
 			return false, nil
 		}

@@ -1,7 +1,10 @@
 package deploypod
 
 import (
+	"context"
 	"fmt"
+	"github.com/opencharly/sdk"
+	"github.com/opencharly/spec/spec"
 	"os"
 	"testing"
 )
@@ -36,6 +39,11 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(configHomeDir)
 		fmt.Fprintf(os.Stderr, "TestMain: set XDG_CONFIG_HOME: %v\n", err)
 		os.Exit(1)
+	}
+
+	// No test has a host to read a project from; a test that needs a project's publish: stubs it.
+	loadProjectPublish = func(context.Context, *sdk.Executor, string, string) (map[string]spec.Publication, error) {
+		return nil, nil
 	}
 
 	// os.Exit runs no deferred calls, so the cleanup happens around the captured m.Run().
