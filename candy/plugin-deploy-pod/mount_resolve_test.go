@@ -661,3 +661,48 @@ func TestResolveDeployMounts_ExpandsGuestHomePath(t *testing.T) {
 		t.Fatal("a `~/` guest path with no known home resolved; want a refusal")
 	}
 }
+
+// TestDeployBoxProject_ReadsAnImportedBox proves a namespaced image is read from the envelope that
+// holds it: the local document's when the project does not, the project's when it does, and the
+// local document is not read for a registry reference. With the local lookup removed the imported
+// box declares no mount point.
+func TestDeployBoxProject_ReadsAnImportedBox(t *testing.T) {
+	boxes := func(name string) *spec.ResolvedProject {
+		return &spec.ResolvedProject{Boxes: map[string]spec.ResolvedBoxView{name: {Name: name}}}
+	}
+	imported, own := boxes("repo.app"), boxes("app")
+	stubResolvedProject(t, own)
+	orig := resolvedProjectAt
+	t.Cleanup(func() { resolvedProjectAt = orig })
+	reads := 0
+	resolvedProjectAt = func(context.Context, *sdk.Executor, string) (*spec.ResolvedProject, error) {
+		reads++
+		return imported, nil
+	}
+	uf := &spec.UnifiedFile{}
+	for _, tc := range []struct {
+		image, base string
+		rp          *spec.ResolvedProject
+		reads       int
+	}{
+		{image: "repo.app", base: "repo.app", rp: imported, reads: 1},
+		{image: "quay.io/fedora/fedora:43", base: "d", rp: own},
+		{image: "localhost/app:2026.347.0001", base: "d", rp: own},
+	} {
+		reads = 0
+		dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{"d": {Image: tc.image}}}
+		rp, base, err := deployBoxProject(context.Background(), nil, dc, uf, "d", "")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.image, err)
+		}
+		if rp != tc.rp || base != tc.base || reads != tc.reads {
+			t.Errorf("%s: base %q, local reads %d, envelope %v; want %q, %d, %v", tc.image, base, reads, rp.Boxes, tc.base, tc.reads, tc.rp.Boxes)
+		}
+	}
+	stubResolvedProject(t, imported)
+	reads = 0
+	dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{"d": {Image: "repo.app"}}}
+	if rp, base, err := deployBoxProject(context.Background(), nil, dc, uf, "d", ""); err != nil || rp != imported || base != "repo.app" || reads != 0 {
+		t.Errorf("a box the project holds: base %q, local reads %d, err %v", base, reads, err)
+	}
+}
