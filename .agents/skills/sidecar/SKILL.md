@@ -296,6 +296,14 @@ The app unit carries `StopTimeout=`, the sum of the box's services' `stop_timeou
 grep -E '^(StopTimeout|TimeoutStopSec)=' ~/.config/containers/systemd/charly-<name>.container
 ```
 
+### Default stores for new volumes
+
+`charly config` records, for every volume of the box that nothing places and the engine does not hold yet, the named store its box's and candies' `default:` give it, so a model or cache store is shared rather than created per deployment. That covers a box no document declares, each of its instances, and an entry `deploy add` wrote. Core's linker resolves the store (D-DEF-3); the plugin only records it, and a placement flag (`--bind`, `--volume`, `--encrypt`) wins. A volume that exists, as an engine volume or as the deployment's own directory, is left where it is, and a project-authored deployment has its defaults resolved already. An entry `{}` is no placement: the merged view fills every mount point with it from the schema's default. Assert it at the unit:
+
+```sh
+grep '^Volume=' ~/.config/containers/systemd/charly-<name>.container
+```
+
 ## Cross-References
 
 - `/charly-core:deploy` — Quadlet generation, charly.yml, tunnel configuration (tunnel is charly.yml-only, not auto-inherited by instances)
