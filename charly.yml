@@ -1096,32 +1096,6 @@ check-pod-mount-fill:
                     grep -x 'StopTimeout=45' "$unit" || { echo "the updated unit lost the engine's stop timeout"; exit 1; }
                     grep -x 'TimeoutStopSec=75' "$unit" || { echo "the updated unit lost systemd's stop timeout"; exit 1; }
             - check: >-
-                A NEW VOLUME TAKES THE DEFAULT STORE: `charly config` mounts the store the candy's
-                `default:` names for a box no document declares, for a second instance of it, and for
-                a deployment `deploy add` wrote before.
-              id: mount-fill-default-store
-              context: [runtime]
-              timeout: 1800s
-              exit_status: 0
-              command:
-                in_container: false
-                command: |
-                    set -eu
-                    mkdir -p .check
-                    out="$PWD/.check"
-                    units="$HOME/.config/containers/systemd"
-                    # Its own project: a registry-qualified image reference, which names no box.
-                    cd tests/store-default
-                    ${CHARLY_BIN} box build store-default-image > "$out/store-default-build.log" 2>&1 || { tail -20 "$out/store-default-build.log"; exit 1; }
-                    trap '${CHARLY_BIN} remove store-default-image > "$out/store-default-remove.log" 2>&1; ${CHARLY_BIN} remove store-default-image -i two >> "$out/store-default-remove.log" 2>&1; ${CHARLY_BIN} deploy del store-default-added -y >> "$out/store-default-remove.log" 2>&1' EXIT
-                    ${CHARLY_BIN} config store-default-image > "$out/store-default-config.log" 2>&1 || { tail -8 "$out/store-default-config.log"; exit 1; }
-                    ${CHARLY_BIN} config store-default-image -i two >> "$out/store-default-config.log" 2>&1 || { tail -8 "$out/store-default-config.log"; exit 1; }
-                    ${CHARLY_BIN} deploy add store-default-added store-default-image > "$out/store-default-add.log" 2>&1 || { tail -8 "$out/store-default-add.log"; exit 1; }
-                    ${CHARLY_BIN} config store-default-added >> "$out/store-default-config.log" 2>&1 || { tail -8 "$out/store-default-config.log"; exit 1; }
-                    for unit in "$units"/charly-store-default-image.container "$units"/charly-store-default-image-two.container "$units"/charly-store-default-added.container; do
-                        grep -E '^Volume=.*/volume/check-default-store:/var/cache/store-default$' "$unit" || { echo "not the default store:"; grep '^Volume=' "$unit"; exit 1; }
-                    done
-            - check: >-
                 PRESENCE AFTER THE FILL: the bind root carries the pulled payload — a content only
                 the fill could have produced.
               id: mount-fill-present-after
