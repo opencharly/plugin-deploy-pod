@@ -1444,16 +1444,32 @@ check-pod-mount-fill:
                     ${CHARLY_BIN} deploy del pod-command
                     test ! -e "$HOME/.local/state/charly/fill/charly-pod-command.json" || { echo "a removed deployment kept its fill plan"; exit 1; }
                     echo MOUNT-COMMAND-PULL-OK
-            - check: >-
-                ONE STORE, TWO FILLERS: two deployments mount one named store and its background
-                command row is started twice while the first still runs. The row runs once; the
-                second waits under the volume's lock and its `guard:` then skips it (D-VOL-4).
-              id: mount-shared-store-pull
+            - check: the disposable deploy is removed so the bed leaves nothing running
+              id: mount-fill-cleaned-up
               context: [runtime]
-              timeout: 1800s
+              timeout: 600s
+              exit_status: 0
+              command:
+                in_container: false
+                command: '${CHARLY_BIN} deploy del pod-mount-fill >/dev/null 2>&1 || true; echo MOUNT-FILL-CLEANUP-OK'
+
+# Its own bed: check-pod-mount-fill already uses most of the check phase's deadline.
+check-pod-mount-shared:
+    local:
+        from: mount-fill-template
+        host: local
+        disposable: true
+        lifecycle: test
+        plan:
+            - check: >-
+                ONE STORE, TWO FILLERS: two deployments mount one named store, and the second starts
+                while the first's background command row still runs.
+              id: mount-shared-store-starts
+              context: [runtime]
+              timeout: 480s
               exit_status: 0
               stdout:
-                contains: MOUNT-SHARED-STORE-OK
+                contains: MOUNT-SHARED-STARTED-OK
               command:
                 in_container: false
                 command: |
@@ -1463,7 +1479,7 @@ check-pod-mount-fill:
                     mkdir -p "$store"
                     find "$store" -mindepth 1 -delete
                     ${CHARLY_BIN} box build mount-shared-image > .check/shared-build.log 2>&1 || { tail -8 .check/shared-build.log; exit 1; }
-                    since=$(date '+%Y-%m-%d %H:%M:%S')
+                    date '+%Y-%m-%d %H:%M:%S' > .check/shared-since
                     # Both are configured before either starts: `config` seeds the store under the
                     # volume's lock, so it would wait for a fill that is already running.
                     for d in pod-shared-first pod-shared-second; do
@@ -1473,22 +1489,36 @@ check-pod-mount-fill:
                         ${CHARLY_BIN} start "$d" > ".check/$d-start.log" 2>&1 || { tail -20 ".check/$d-start.log"; exit 1; }
                     done
                     test ! -e "$store/done" || { echo "the first fill ended before the second started: nothing overlapped"; exit 1; }
-                    timeout 240 journalctl --user --since "$since" --follow --no-pager | grep -m1 'guard creates /var/lib/shared/done holds, skipped'
-                    echo "runs=$(grep -c run "$store/runs")"
-                    test "$(grep -c run "$store/runs")" = 1 || { echo "the row ran more than once"; exit 1; }
-                    for d in pod-shared-first pod-shared-second; do
-                        ${CHARLY_BIN} stop "$d"
-                        ${CHARLY_BIN} deploy del "$d"
-                    done
-                    echo MOUNT-SHARED-STORE-OK
-            - check: the disposable deploy is removed so the bed leaves nothing running
-              id: mount-fill-cleaned-up
+                    echo MOUNT-SHARED-STARTED-OK
+            - check: >-
+                THE ROW RAN ONCE: the second fill waits under the volume's lock, then its `guard:`
+                skips the row the first one ran (D-VOL-4).
+              id: mount-shared-store-ran-once
+              context: [runtime]
+              timeout: 300s
+              eventually: 240s
+              retry_interval: 5s
+              exit_status: 0
+              stdout:
+                contains: runs=1 skipped
+              command:
+                in_container: false
+                command: |
+                    journalctl --user --since "$(cat .check/shared-since)" --no-pager | grep -q 'guard creates /var/lib/shared/done holds, skipped' || exit 1
+                    echo "runs=$(grep -c run /var/tmp/charly-check-mount-fill/shared/runs) skipped"
+            - check: the disposable deploys are removed so the bed leaves nothing running
+              id: mount-shared-cleaned-up
               context: [runtime]
               timeout: 600s
               exit_status: 0
               command:
                 in_container: false
-                command: '${CHARLY_BIN} deploy del pod-mount-fill >/dev/null 2>&1 || true; echo MOUNT-FILL-CLEANUP-OK'
+                command: |
+                    for d in pod-shared-first pod-shared-second; do
+                        ${CHARLY_BIN} stop "$d" >/dev/null 2>&1 || true
+                        ${CHARLY_BIN} deploy del "$d" >/dev/null 2>&1 || true
+                    done
+                    echo MOUNT-SHARED-CLEANUP-OK
 
 # ---------------------------------------------------------------------------
 # THE R10 BED for the NEED-BASED DEVICE GRANT (opencharly/plugin-deploy-pod#133, D-HW-1).
