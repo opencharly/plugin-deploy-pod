@@ -1464,8 +1464,12 @@ check-pod-mount-fill:
                     find "$store" -mindepth 1 -delete
                     ${CHARLY_BIN} box build mount-shared-image > .check/shared-build.log 2>&1 || { tail -8 .check/shared-build.log; exit 1; }
                     since=$(date '+%Y-%m-%d %H:%M:%S')
+                    # Both are configured before either starts: `config` seeds the store under the
+                    # volume's lock, so it would wait for a fill that is already running.
                     for d in pod-shared-first pod-shared-second; do
                         ${CHARLY_BIN} config "$d" > ".check/$d-config.log" 2>&1 || { tail -8 ".check/$d-config.log"; exit 1; }
+                    done
+                    for d in pod-shared-first pod-shared-second; do
                         ${CHARLY_BIN} start "$d" > ".check/$d-start.log" 2>&1 || { tail -20 ".check/$d-start.log"; exit 1; }
                     done
                     test ! -e "$store/done" || { echo "the first fill ended before the second started: nothing overlapped"; exit 1; }
