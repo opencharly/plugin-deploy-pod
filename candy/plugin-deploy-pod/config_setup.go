@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/opencharly/sdk/loaderkit"
 	pb "github.com/opencharly/spec/proto"
 	"github.com/opencharly/spec/spec"
+	"github.com/opencharly/spec/storeroot"
 )
 
 // config_setup.go — the P13-KERNEL direction-flip: sdk.OpConfigSetup. The former charly-core
@@ -290,6 +292,37 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 
+	// The unified file is loaded ONCE here and reused for the first write's default stores, the
+	// mounts' box chain and the secrets ensure below; the deploy's project-authored `mount:` map is a
+	// separate merged-tree read (loadProjectMounts), because it carries the deploy node's authored
+	// fields rather than the unified file.
+	uf, ufOK, ufErr := configProject(ctx, ex, c.Box)
+	if ufErr != nil {
+		return ufErr
+	}
+	// A volume nothing places and the engine does not hold yet takes the named store its box's and
+	// candies' `default:` give it (D-DEF-3), recorded here (D-DOC-4). A project-authored deployment
+	// has its defaults resolved already, and a volume that exists is left where it is. It is
+	// resolved before any write.
+	var defaultStores map[string]spec.Mount
+	if ufOK && !projectDeclares(uf, c.Box, c.Instance) {
+		entry, _ := dc.Lookup(c.Box, c.Instance)
+		dataHome, err := storeroot.DataDir()
+		if err != nil {
+			return fmt.Errorf("resolve the data root: %w", err)
+		}
+		unstored, err := unstoredVolumes(ctx, ex, string(sel.Engine), dataHome, &meta, c.Box, c.Instance, entry)
+		if err != nil {
+			return err
+		}
+		if len(unstored) > 0 {
+			if defaultStores, err = defaultStoreMounts(ctx, ex, uf, c.Box, storeBox(uf, deployBoxName, meta.Box)); err != nil {
+				return err
+			}
+			maps.DeleteFunc(defaultStores, func(name string, _ spec.Mount) bool { return !unstored[name] })
+		}
+	}
+
 	// Migrate plaintext env secrets + scrub CLI env credentials PLUGIN-SIDE (#55 coneC Unit C4):
 	// the former HostBuild round-trip to charly's host_build_pod_config_seams.go host builders is
 	// deleted; the logic relocated to secret_migration.go in this package. migrate mutates dc
@@ -353,6 +386,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if err != nil {
 		return err
 	}
+	placements = withDefaultStores(placements, defaultStores)
 
 	// The D-VOL-2 mount surface: the deployment's `mount:` map resolved through the ONE D-VOL-3
 	// mapping, then leased (D-VOL-6) and filled (D-PULL-1) BEFORE the container starts. The rendered
@@ -362,21 +396,6 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// CHARLY_VOLUMES_<BOX> (mountPlacements); the per-host document's own `mount:` entries merge
 	// into the map through the loader. Leases release when runConfig returns; the fills complete
 	// here, before any start.
-	//
-	// The unified file is loaded ONCE here and reused for the mounts' box chain and the secrets
-	// ensure below; the deploy's project-authored `mount:` map is a separate merged-tree read
-	// (loadProjectMounts), because it carries the deploy node's authored fields rather than the
-	// unified file.
-	uf, ufOK, ufErr := loadProjectUnified(ctx, ex, c.Box)
-	if ufErr != nil {
-		// A failed load is WARNED, never silently presented as "the project declares nothing":
-		// both readers below (the mounts' box chain and the secrets ensure) treat a nil file as
-		// an empty project, and a swallowed error there surfaces as an unrelated refusal (a mount
-		// with "no guest path"). Name the cause at the moment it is known.
-		fmt.Fprintf(os.Stderr, "Warning: loading the project for deploy %q failed (%v); the mount box chain and the secrets ensure see no project entries.\n", c.Box, ufErr)
-		uf = nil
-		ufOK = false
-	}
 	seed := &boxSeed{Engine: string(sel.Engine), ImageRef: imageRef, Meta: &meta}
 	mounts, err := resolveDeployMountsForConfig(ctx, ex, dc, uf, c.Box, c.Instance, meta.Home, false, placements, seed)
 	if err != nil {
@@ -508,7 +527,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// appended to envVars here: the container's `Env:` is STATE, and DELIVERY is the unit's
 	// `Secret=<name>,type=env,target=<VAR>` reference, resolved by podman at REALIZE. Scoped to this
 	// deploy's box chain so no foreign candy's required secret is minted (see config_secret_env.go).
-	if ufErr == nil && ufOK && uf != nil {
+	if ufOK && uf != nil {
 		EnsureBoxChainSecrets(uf, dc, c.Box, c.Instance, deploykit.CredentialAccessViaExecutor(ctx, ex))
 	}
 
