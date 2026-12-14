@@ -825,6 +825,44 @@ mount-fill-fixture:
                   path: /data/mount-fill-fixture-marker
                   exists: false
 
+stop-timeout-fixture:
+    candy:
+        description: |-
+            Test fixture for the stop-timeout step: one service that declares a stop_timeout.
+            Not an installable layer.
+        distro:
+            fedora:
+                package:
+                    - coreutils
+        service:
+            - name: stop-timeout-idle
+              exec: sleep infinity
+              restart: always
+              scope: system
+              stop_timeout: "45"
+        plan:
+            - check: the fixture declares its service
+              id: stop-timeout-fixture
+              context: [build]
+              command: "true"
+
+stop-timeout-image:
+    candy:
+        description: |-
+            Fixture image for the stop-timeout step: a fedora-minimal base, supervisord and the
+            service that declares a stop_timeout.
+        base: quay.io/fedora/fedora-minimal:43
+        distro: [fedora:43, fedora]
+        build: [rpm]
+        candy:
+            - '@github.com/opencharly/layer-supervisord:v2026.271.1817'
+            - stop-timeout-fixture
+        plan:
+            - check: fixture
+              id: stop-timeout-image
+              context: [build]
+              command: "true"
+
 mount-fill-image:
     candy:
         description: |-
@@ -851,6 +889,11 @@ pod-mount-fill:
             data:
                 type: bind
                 host: /var/tmp/charly-check-mount-fill/root
+
+pod-stop-timeout:
+    pod:
+        image: stop-timeout-image
+        disposable: true
 
 pod-mount-home:
     pod:
@@ -1081,6 +1124,30 @@ check-pod-mount-fill:
                     printf 'import:\n    - fx: %s\nnsprobe:\n    pod:\n        image: fx.mount-fill-image\n        mount:\n            data: {type: bind, host: %s}\n' "$PWD" "$root" > "$doc/charly.yml"
                     CHARLY_DEPLOY_CONFIG="$doc/charly.yml" ${CHARLY_BIN} config nsprobe > .check/mount-fill-imported.log 2>&1 || { tail -8 .check/mount-fill-imported.log; exit 1; }
                     grep -x "Volume=$root:/data" "$unit" || { echo "the unit does not mount the imported box's path:"; grep '^Volume=' "$unit"; exit 1; }
+            - check: >-
+                THE UNIT OUTWAITS ITS SERVICES: a box whose service declares `stop_timeout: "45"`
+                gets a unit whose engine waits 45 s and whose systemd stop timeout is longer, so
+                the host's own default never kills the pod first.
+              id: mount-fill-stop-timeout
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    unit="$HOME/.config/containers/systemd/charly-pod-stop-timeout.container"
+                    ${CHARLY_BIN} box build stop-timeout-image > .check/stop-timeout-build.log 2>&1 || { tail -20 .check/stop-timeout-build.log; exit 1; }
+                    trap '${CHARLY_BIN} remove pod-stop-timeout > .check/stop-timeout-remove.log 2>&1' EXIT
+                    ${CHARLY_BIN} config pod-stop-timeout > .check/stop-timeout-config.log 2>&1 || { tail -8 .check/stop-timeout-config.log; exit 1; }
+                    grep -x 'StopTimeout=45' "$unit" || { echo "the engine does not get the declared stop timeout"; exit 1; }
+                    grep -x 'TimeoutStopSec=75' "$unit" || { echo "systemd does not outwait the engine:"; grep '^TimeoutStopSec' "$unit"; exit 1; }
+                    # `--update-all` rewrites the other deployments' units from their images.
+                    sed -i '/^StopTimeout=/d; /^TimeoutStopSec=/d' "$unit"
+                    ${CHARLY_BIN} config pod-mount-fill --update-all > .check/stop-timeout-update.log 2>&1 || { tail -8 .check/stop-timeout-update.log; exit 1; }
+                    grep -x 'StopTimeout=45' "$unit" || { echo "the updated unit lost the engine's stop timeout"; exit 1; }
+                    grep -x 'TimeoutStopSec=75' "$unit" || { echo "the updated unit lost systemd's stop timeout"; exit 1; }
             - check: >-
                 PRESENCE AFTER THE FILL: the bind root carries the pulled payload — a content only
                 the fill could have produced.

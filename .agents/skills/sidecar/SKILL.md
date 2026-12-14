@@ -288,6 +288,14 @@ The host's `tunnel: tailscale` (configured in charly.yml) is independent of the 
 
 Chrome requires large `/dev/shm`. In pod mode, per-container `ShmSize=` is ignored (pod infra container owns `/dev/shm`). The pod quadlet propagates ShmSize via `PodmanArgs=--shm-size=1g`.
 
+### Pod stop timeout
+
+The app unit carries `StopTimeout=`, the sum of the box's services' `stop_timeout`, because an init system stops them in turn. Every unit carries `TimeoutStopSec=`: that sum (10 seconds when no service declares one) plus 30 seconds for the engine to remove the container, so the host's `DefaultTimeoutStopSec` never kills a pod before its services stop. A rendered manifest proves neither line: assert both at the unit (`/charly-core:deploy`, "Quadlet Generation"):
+
+```sh
+grep -E '^(StopTimeout|TimeoutStopSec)=' ~/.config/containers/systemd/charly-<name>.container
+```
+
 ## Cross-References
 
 - `/charly-core:deploy` — Quadlet generation, charly.yml, tunnel configuration (tunnel is charly.yml-only, not auto-inherited by instances)

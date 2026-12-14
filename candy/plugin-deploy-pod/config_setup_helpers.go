@@ -788,8 +788,14 @@ func updateAllDeployedQuadlets(ctx context.Context, ex *sdk.Executor, rt *kit.Re
 			}
 		}
 
+		stopTimeout, err := deploykit.StopTimeoutSeconds(meta.Service)
+		if err != nil {
+			return fmt.Errorf("updating the unit of %s: %w", key, err)
+		}
+
 		qcfg := deploykit.QuadletConfig{
-			BoxName: boxName, Instance: instance, ImageRef: imageRef, Home: meta.Home, Ports: kit.PublishMappings(meta.Endpoint, published),
+			StopTimeout: stopTimeout,
+			BoxName:     boxName, Instance: instance, ImageRef: imageRef, Home: meta.Home, Ports: kit.PublishMappings(meta.Endpoint, published),
 			Volumes: volumes, BindMounts: bindMounts, GPU: grant.NVIDIA, BindAddress: rt.BindAddress,
 			Tunnel: tunnelCfg, UID: meta.UID, GID: meta.GID, Env: envVars, EnvFile: quadletEnvFile,
 			Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
