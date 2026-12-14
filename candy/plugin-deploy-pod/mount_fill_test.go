@@ -2,6 +2,7 @@ package deploypod
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/opencharly/spec/spec"
@@ -36,5 +37,21 @@ func TestStartFillArgv(t *testing.T) {
 	}
 	if got := argv("quadlet", ""); got != nil {
 		t.Fatalf("quadlet: %v, want nothing", got)
+	}
+}
+
+// A configuration is refused where no unit or launch would run its command rows.
+func TestRefuseUnrunFill(t *testing.T) {
+	fill := []spec.MountFill{{Volume: "web--cmd"}}
+	if err := refuseUnrunFill("systemd-unit", fill); err == nil || !strings.Contains(err.Error(), "run_mode=systemd-unit") {
+		t.Fatalf("systemd-unit with a fill: %v, want a refusal naming the mode", err)
+	}
+	for _, mode := range []string{"quadlet", "direct"} {
+		if err := refuseUnrunFill(mode, fill); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+	}
+	if err := refuseUnrunFill("systemd-unit", nil); err != nil {
+		t.Fatalf("systemd-unit without a fill: %v", err)
 	}
 }

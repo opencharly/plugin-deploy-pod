@@ -32,6 +32,15 @@ func writeMountFill(box, instance string, mounts []spec.MountFill) (bool, time.D
 	return len(mounts) > 0, timeout, err
 }
 
+// refuseUnrunFill refuses a configuration whose command rows nothing would run: the unit
+// run_mode=systemd-unit renders has no hook for the fill.
+func refuseUnrunFill(runMode string, mounts []spec.MountFill) error {
+	if runMode == "systemd-unit" && len(mounts) > 0 {
+		return fmt.Errorf("a command pull: runs from the deployment's unit, and the unit run_mode=systemd-unit renders does not run it; use run_mode=quadlet or direct")
+	}
+	return nil
+}
+
 // runMountFill runs the fill plan of a deployment launched without a unit to run it.
 func runMountFill(charlyBin, box, instance string) error {
 	cmd := exec.Command(charlyBin, fillArgv(box, instance)...)

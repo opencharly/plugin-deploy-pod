@@ -383,8 +383,8 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 		return err
 	}
 	defer mounts.release()
-	if rt.RunMode == "systemd-unit" && len(mounts.fill) > 0 {
-		return fmt.Errorf("a command pull: runs from the deployment's unit, and the unit run_mode=systemd-unit renders does not run it; use run_mode=quadlet or direct")
+	if err := refuseUnrunFill(rt.RunMode, mounts.fill); err != nil {
+		return err
 	}
 	hasFill, fillTimeout, err := writeMountFill(c.Box, c.Instance, mounts.fill)
 	if err != nil {
