@@ -571,8 +571,14 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	encryptedDirs := append(deploykit.EncryptedBindDirs(bindMounts), mounts.encryptedDirs...)
 
+	stopTimeout, err := deploykit.StopTimeoutSeconds(meta.Service)
+	if err != nil {
+		return err
+	}
+
 	qcfg := deploykit.QuadletConfig{
-		BoxName: c.Box, ImageRef: imageRef, Home: meta.Home, Ports: ports, Volumes: volumes,
+		StopTimeout: stopTimeout,
+		BoxName:     c.Box, ImageRef: imageRef, Home: meta.Home, Ports: ports, Volumes: volumes,
 		BindMounts: bindMounts, GPU: grant.NVIDIA, BindAddress: rt.BindAddress, Tunnel: tunnelCfg,
 		UID: uid, GID: gid, Env: envVars, EnvFile: quadletEnvFile, Instance: c.Instance,
 		Security: security, Network: resolvedNetwork, Status: meta.Status, Info: meta.Info,
@@ -754,7 +760,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 
 	if c.UpdateAll {
 		if err := updateAllDeployedQuadlets(ctx, ex, rt, spec.DeployKey(c.Box, c.Instance), charlyBin, charlyEnv); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not update all quadlets: %v\n", err)
+			return fmt.Errorf("update all quadlets: %w", err)
 		}
 	}
 
