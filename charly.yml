@@ -1042,6 +1042,76 @@ pod-direct-encrypted:
             data:
                 type: encrypted
 
+# One named store two deployments fill at once, by one background command row (D-VOL-4, D-PULL-1).
+mount-fill-shared-store:
+    volume:
+        description: the store two deployments mount and fill
+        host: /var/tmp/charly-check-mount-fill/shared
+
+mount-shared-fixture:
+    candy:
+        description: |-
+            Test fixture for the mount-fill bed: a `lease: shared` mount point filled by a background
+            command row that takes a while, so a second deployment starts while the first still fills.
+            Not an installable layer.
+        distro:
+            fedora:
+                package:
+                    - coreutils
+        mount:
+            shared:
+                path: /var/lib/shared
+                writable: true
+                lease: shared
+                pull:
+                    - command: echo run >> /var/lib/shared/runs && sleep 45 && touch /var/lib/shared/done
+                      guard: {creates: /var/lib/shared/done}
+                      background: true
+                      timeout: 300s
+        service:
+            - name: shared-idle
+              exec: /usr/bin/sleep infinity
+              restart: always
+              enable: true
+              scope: system
+        plan:
+            - check: the fixture declares the shared mount point
+              id: shared-fixture
+              context: [build]
+              file:
+                  path: /var/lib/shared/fixture-marker
+                  exists: false
+
+mount-shared-image:
+    candy:
+        description: |-
+            Fixture image for the shared-store step: the fedora base, supervisord and the candy that
+            declares the shared mount point's background command pull.
+        base: docker.io/library/fedora:43
+        build: [rpm]
+        distro: [fedora:43, fedora]
+        candy:
+            - '@github.com/opencharly/layer-supervisord:v2026.338.0850'
+            - mount-shared-fixture
+
+pod-shared-first:
+    pod:
+        description: the first deployment filling the shared store
+        image: mount-shared-image
+        disposable: true
+        mount:
+            shared:
+                name: mount-fill-shared-store
+
+pod-shared-second:
+    pod:
+        description: the second deployment filling the shared store
+        image: mount-shared-image
+        disposable: true
+        mount:
+            shared:
+                name: mount-fill-shared-store
+
 mount-fill-template:
     local:
         description: |-
@@ -1374,6 +1444,39 @@ check-pod-mount-fill:
                     ${CHARLY_BIN} deploy del pod-command
                     test ! -e "$HOME/.local/state/charly/fill/charly-pod-command.json" || { echo "a removed deployment kept its fill plan"; exit 1; }
                     echo MOUNT-COMMAND-PULL-OK
+            - check: >-
+                ONE STORE, TWO FILLERS: two deployments mount one named store and its background
+                command row is started twice while the first still runs. The row runs once; the
+                second waits under the volume's lock and its `guard:` then skips it (D-VOL-4).
+              id: mount-shared-store-pull
+              context: [runtime]
+              timeout: 1800s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-SHARED-STORE-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    mkdir -p .check
+                    store=/var/tmp/charly-check-mount-fill/shared
+                    mkdir -p "$store"
+                    find "$store" -mindepth 1 -delete
+                    ${CHARLY_BIN} box build mount-shared-image > .check/shared-build.log 2>&1 || { tail -8 .check/shared-build.log; exit 1; }
+                    since=$(date '+%Y-%m-%d %H:%M:%S')
+                    for d in pod-shared-first pod-shared-second; do
+                        ${CHARLY_BIN} config "$d" > ".check/$d-config.log" 2>&1 || { tail -8 ".check/$d-config.log"; exit 1; }
+                        ${CHARLY_BIN} start "$d" > ".check/$d-start.log" 2>&1 || { tail -20 ".check/$d-start.log"; exit 1; }
+                    done
+                    test ! -e "$store/done" || { echo "the first fill ended before the second started: nothing overlapped"; exit 1; }
+                    timeout 240 journalctl --user --since "$since" --follow --no-pager | grep -m1 'guard creates /var/lib/shared/done holds, skipped'
+                    echo "runs=$(grep -c run "$store/runs")"
+                    test "$(grep -c run "$store/runs")" = 1 || { echo "the row ran more than once"; exit 1; }
+                    for d in pod-shared-first pod-shared-second; do
+                        ${CHARLY_BIN} stop "$d"
+                        ${CHARLY_BIN} deploy del "$d"
+                    done
+                    echo MOUNT-SHARED-STORE-OK
             - check: the disposable deploy is removed so the bed leaves nothing running
               id: mount-fill-cleaned-up
               context: [runtime]
