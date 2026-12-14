@@ -304,6 +304,12 @@ grep -E '^(StopTimeout|TimeoutStopSec)=' ~/.config/containers/systemd/charly-<na
 grep '^Volume=' ~/.config/containers/systemd/charly-<name>.container
 ```
 
+### Units that call `charly`
+
+A mount whose `pull:` holds a `command` row is filled by `charly config fill`, never on the host: the app unit runs it in `ExecStartPost=`, `run_mode=direct` runs it after `config` launches the container and at each `charly start` that launches it, and `run_mode=systemd-unit` refuses such a pull.
+
+A command this plugin writes into a unit, and another plugin serves, is a producer of this repository although no `go.mod` line shows it: `config fill` is `plugin-pod`'s. Merge the unit that calls it only after a released `charly` serves the command, and prove it on that release.
+
 ## Cross-References
 
 - `/charly-core:deploy` — Quadlet generation, charly.yml, tunnel configuration (tunnel is charly.yml-only, not auto-inherited by instances)
