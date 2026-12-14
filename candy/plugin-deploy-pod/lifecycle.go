@@ -452,7 +452,9 @@ func podPrepareVenue(ctx context.Context, exec *sdk.Executor, p lifecycleParams)
 		}
 		// The overlay build created a new image — invalidate the persistent
 		// image-list cache so the next status run re-fetches the fresh list.
-		kit.InvalidateImageCache()
+		if err := kit.InvalidateImageCache(); err != nil {
+			return nil, err
+		}
 		resolvedImage = overlayRef
 	}
 
