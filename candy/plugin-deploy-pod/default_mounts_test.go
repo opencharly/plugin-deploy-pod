@@ -2,6 +2,7 @@ package deploypod
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -106,5 +107,22 @@ func TestStoreBoxFallsBackToTheImagesBox(t *testing.T) {
 		if got := storeBox(project, ref, "app"); got != want {
 			t.Errorf("storeBox(%q) = %q, want %q", ref, got, want)
 		}
+	}
+}
+
+// A project that does not load fails `config`, naming the deployment and the cause.
+func TestConfigProjectFailsWhenTheProjectDoesNotLoad(t *testing.T) {
+	origConnect, origLoad := projectConnect, loadUnifiedForBox
+	t.Cleanup(func() { projectConnect, loadUnifiedForBox = origConnect, origLoad })
+	projectConnect = func(_ context.Context, _ *sdk.Executor, _ string, pre *spec.DeployPluginsConnectReply) error {
+		pre.Dir = "/proj"
+		return nil
+	}
+	loadUnifiedForBox = func(context.Context, *sdk.Executor, string) (*spec.UnifiedFile, bool, error) {
+		return nil, false, errors.New("field not allowed")
+	}
+	uf, ok, err := configProject(context.Background(), nil, "app")
+	if uf != nil || ok || err == nil || !strings.Contains(err.Error(), `deploy "app"`) || !strings.Contains(err.Error(), "field not allowed") {
+		t.Fatalf("configProject = %v, %v, %v", uf, ok, err)
 	}
 }

@@ -301,10 +301,11 @@ func TestConfigSetupCallsTheSecretEnsure(t *testing.T) {
 		t.Fatal("config_setup.go still writes secret VALUES into the container's Env:, which is `state` " +
 			"(D-SEC-1); the unit may carry only the podman-secret reference")
 	}
-	// And the loader gate must still guard it: an unloaded project ensures nothing, silently.
-	if !strings.Contains(body, "loadProjectUnified(ctx, ex, c.Box)") {
-		t.Fatal("config_setup.go no longer gates the ensure on loadProjectUnified: a failed load " +
-			"would silently ensure no secrets instead of skipping the seam")
+	// And the loader gate must still guard it: configProject fails `config` on a project that does
+	// not load, so the ensure never runs over a half-known box chain.
+	if !strings.Contains(body, "configProject(ctx, ex, c.Box)") {
+		t.Fatal("config_setup.go no longer loads the project through configProject: a failed load " +
+			"would silently ensure no secrets instead of failing the config")
 	}
 }
 

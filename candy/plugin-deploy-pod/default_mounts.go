@@ -15,6 +15,17 @@ import (
 	"github.com/opencharly/spec/spec"
 )
 
+// configProject is the project `config` reads a deployment's defaults and box from. Without it a
+// volume would miss its default store and the box chain its mount points, so a project that does
+// not load fails `config` before it writes anything.
+func configProject(ctx context.Context, ex *sdk.Executor, box string) (*spec.UnifiedFile, bool, error) {
+	uf, ok, err := loadProjectUnified(ctx, ex, box)
+	if err != nil {
+		return nil, false, fmt.Errorf("loading the project for deploy %q: %w", box, err)
+	}
+	return uf, ok, nil
+}
+
 // defaultStoreMounts is the named `mount:` entries the box's and candies' `default:` give a
 // deployment (D-DEF-3). Core's linker resolves them, not this plugin: it loads a document that
 // imports the project and holds one deployment of the box, and the named stores of that resolved

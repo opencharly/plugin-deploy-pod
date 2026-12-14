@@ -296,22 +296,16 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// mounts' box chain and the secrets ensure below; the deploy's project-authored `mount:` map is a
 	// separate merged-tree read (loadProjectMounts), because it carries the deploy node's authored
 	// fields rather than the unified file.
-	uf, ufOK, ufErr := loadProjectUnified(ctx, ex, c.Box)
+	uf, ufOK, ufErr := configProject(ctx, ex, c.Box)
 	if ufErr != nil {
-		// A failed load is WARNED, never silently presented as "the project declares nothing":
-		// both readers below (the mounts' box chain and the secrets ensure) treat a nil file as
-		// an empty project, and a swallowed error there surfaces as an unrelated refusal (a mount
-		// with "no guest path"). Name the cause at the moment it is known.
-		fmt.Fprintf(os.Stderr, "Warning: loading the project for deploy %q failed (%v); the mount box chain and the secrets ensure see no project entries.\n", c.Box, ufErr)
-		uf = nil
-		ufOK = false
+		return ufErr
 	}
 	// A volume nothing places and the engine does not hold yet takes the named store its box's and
 	// candies' `default:` give it (D-DEF-3), recorded here (D-DOC-4). A project-authored deployment
 	// has its defaults resolved already, and a volume that exists is left where it is. It is
 	// resolved before any write.
 	var defaultStores map[string]spec.Mount
-	if uf != nil && ufOK && !projectDeclares(uf, c.Box, c.Instance) {
+	if ufOK && !projectDeclares(uf, c.Box, c.Instance) {
 		entry, _ := dc.Lookup(c.Box, c.Instance)
 		dataHome, err := storeroot.DataDir()
 		if err != nil {
@@ -529,7 +523,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	// appended to envVars here: the container's `Env:` is STATE, and DELIVERY is the unit's
 	// `Secret=<name>,type=env,target=<VAR>` reference, resolved by podman at REALIZE. Scoped to this
 	// deploy's box chain so no foreign candy's required secret is minted (see config_secret_env.go).
-	if ufErr == nil && ufOK && uf != nil {
+	if ufOK && uf != nil {
 		EnsureBoxChainSecrets(uf, dc, c.Box, c.Instance, deploykit.CredentialAccessViaExecutor(ctx, ex))
 	}
 
