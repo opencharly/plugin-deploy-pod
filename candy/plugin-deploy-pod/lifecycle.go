@@ -459,10 +459,11 @@ func podPrepareVenue(ctx context.Context, exec *sdk.Executor, p lifecycleParams)
 		if berr != nil {
 			return nil, berr
 		}
-		// The overlay build created a new image — invalidate the persistent
-		// image-list cache so the next status run re-fetches the fresh list.
-		kit.InvalidateImageCache()
-		resolvedImage = overlayRef
+		built, ierr2 := overlayImageBuilt(overlayRef)
+		if ierr2 != nil {
+			return nil, ierr2
+		}
+		resolvedImage = built
 	}
 
 	r := spec.PrepareVenueReply{Venue: spec.VenueDescriptor{Kind: "shell"}}
@@ -474,6 +475,16 @@ func podPrepareVenue(ctx context.Context, exec *sdk.Executor, p lifecycleParams)
 		r.State = prepareVenueState(resolvedImage, reply.BaseImage, baseName, p.Node)
 	}
 	return marshalReply(r)
+}
+
+// overlayImageBuilt records that an overlay build created an image: the persistent image-list cache
+// is invalidated so the next status run re-fetches the list, and a cache that cannot be cleared is
+// the deploy's error. NAMED so the behaviour has a call site a test can drive.
+func overlayImageBuilt(ref string) (string, error) {
+	if err := kit.InvalidateImageCache(); err != nil {
+		return "", err
+	}
+	return ref, nil
 }
 
 // prepareVenueState encodes the deploy-state delta a PrepareVenue reply carries back for the host
