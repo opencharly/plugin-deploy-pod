@@ -386,6 +386,13 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	if err != nil {
 		return err
 	}
+	// A flag on a mount that names a store places the store's node, not this deployment (D-VOL-2).
+	var placedStores []string
+	if ufOK {
+		if placements, placedStores, err = placeNamedStores(ctx, ex, uf, c, storeBox(uf, deployBoxName, meta.Box), placements); err != nil {
+			return err
+		}
+	}
 	placements = withDefaultStores(placements, defaultStores)
 
 	// The D-VOL-2 mount surface: the deployment's `mount:` map resolved through the ONE D-VOL-3
@@ -621,7 +628,7 @@ func runConfig(ctx context.Context, ex *sdk.Executor, rt *kit.ResolvedRuntime, s
 	persisted.Mounts = withoutRendered(security.Mounts, mounts)
 	saveInput := spec.SaveDeployStateInput{
 		Publish: c.Publish, Env: kit.EnvPairsToMap(c.Env), CleanEnv: c.Clean,
-		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &persisted, Mount: persistedPlacements(dc, c.Box, c.Instance, placements),
+		EnvFile: quadletEnvFile, Network: resolvedNetwork, Security: &persisted, Mount: persistedPlacements(dc, c.Box, c.Instance, placements, placedStores),
 		Sidecar: deploySidecars, Tunnel: meta.Tunnel, SecretNames: secretDepNames(&meta),
 		Box: deployBoxName, Target: "pod",
 	}

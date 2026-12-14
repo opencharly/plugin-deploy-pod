@@ -1506,6 +1506,31 @@ check-pod-mount-shared:
                 command: |
                     journalctl --user --since "$(cat .check/shared-since)" --no-pager | grep -q 'guard creates /var/lib/shared/done holds, skipped' || exit 1
                     echo "runs=$(grep -c run /var/tmp/charly-check-mount-fill/shared/runs) skipped"
+            - check: >-
+                ONE PLACEMENT, EVERY DEPLOYMENT: a `--bind` on a mount that names a store places the
+                store's `volume` node, so the other deployment naming it follows (D-VOL-2).
+              id: mount-shared-store-placed
+              context: [runtime]
+              timeout: 600s
+              exit_status: 0
+              stdout:
+                contains: MOUNT-SHARED-PLACED-OK
+              command:
+                in_container: false
+                command: |
+                    set -eu
+                    placed=/var/tmp/charly-check-mount-fill/placed
+                    mkdir -p "$placed"
+                    for d in pod-shared-first pod-shared-second; do
+                        ${CHARLY_BIN} stop "$d" >/dev/null 2>&1 || true
+                    done
+                    ${CHARLY_BIN} config pod-shared-first --bind shared="$placed" > .check/shared-place-first.log 2>&1 || { tail -8 .check/shared-place-first.log; exit 1; }
+                    ${CHARLY_BIN} config pod-shared-second > .check/shared-place-second.log 2>&1 || { tail -8 .check/shared-place-second.log; exit 1; }
+                    for d in pod-shared-first pod-shared-second; do
+                        unit="$HOME/.config/containers/systemd/charly-$d.container"
+                        grep -qx "Volume=$placed:/var/lib/shared" "$unit" || { echo "$d does not mount the placed store"; grep '^Volume=' "$unit"; exit 1; }
+                    done
+                    echo MOUNT-SHARED-PLACED-OK
             - check: the disposable deploys are removed so the bed leaves nothing running
               id: mount-shared-cleaned-up
               context: [runtime]
