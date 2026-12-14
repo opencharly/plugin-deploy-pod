@@ -160,6 +160,8 @@ type podRuntimeImage struct {
 	mountArgs []string
 	// leaseLocks are the lease files a launch of this image holds (D-VOL-6).
 	leaseLocks []string
+	// fill are the mounts whose rows run in the deployment, once its container is up.
+	fill []spec.MountFill
 	// encryptedDirs are the plaintext directories of the map's encrypted entries.
 	encryptedDirs []string
 }
@@ -228,7 +230,7 @@ func resolvePodRuntimeImageWith(ctx context.Context, ex *sdk.Executor, box, inst
 	// imageRef came from resolveDeployRefLocal, which already applies the box→image naming rule
 	// (registry → leaf) before the existence check — the ONE place the ref is composed. The
 	// former re-resolve-on-meta.Registry branch was a second naming rule applied after the fact.
-	return &podRuntimeImage{detected: detected, grant: grant, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: dv.volumes, bindMounts: dv.bindMounts, mountArgs: dv.mountArgs, encryptedDirs: dv.encryptedDirs, leaseLocks: dv.leaseLocks}, nil
+	return &podRuntimeImage{detected: detected, grant: grant, sel: sel, imageRef: imageRef, meta: &meta, dc: dc, volumes: dv.volumes, bindMounts: dv.bindMounts, mountArgs: dv.mountArgs, encryptedDirs: dv.encryptedDirs, leaseLocks: dv.leaseLocks, fill: dv.fill}, nil
 }
 
 // directVolumes is what a directly launched pod mounts: the label volumes the map leaves to the
@@ -239,6 +241,7 @@ type directVolumes struct {
 	mountArgs     []string
 	encryptedDirs []string
 	leaseLocks    []string
+	fill          []spec.MountFill
 }
 
 // verifyEncryptedMounted refuses a launch that would bind an encrypted mount's plaintext
@@ -257,7 +260,8 @@ func (d *directVolumes) verifyEncryptedMounted(box string) error {
 // layered over it per key (DESIGN §14.5), rendered as the `source:target[:opts]` values the launch
 // argv carries; the leases are held while the map resolves and the fills complete before the
 // container starts. A guest path has one mount, so the image label's volumes enter only where the
-// map renders nothing, placed by the per-host record's own `volume:` list.
+// map renders nothing, placed by the per-host record's own `volume:` list. The rows that run in
+// the deployment are returned in `fill`, for the launch that starts the container to run.
 func resolveDirectVolumes(ctx context.Context, ex *sdk.Executor, dc *deploykit.DeployConfig, uf *spec.UnifiedFile, box, instance string, meta *spec.BoxMetadata, rt *kit.ResolvedRuntime, volumeFlag, bind []string, seed *boxSeed) (*directVolumes, error) {
 	placements, err := mountPlacements(volumeFlag, bind, nil, box)
 	if err != nil {
@@ -268,9 +272,6 @@ func resolveDirectVolumes(ctx context.Context, ex *sdk.Executor, dc *deploykit.D
 		return nil, err
 	}
 	defer mounts.release()
-	if err := mounts.waitPulls(ctx); err != nil {
-		return nil, fmt.Errorf("filling a mount's volume: %w", err)
-	}
 	var deployVolumes []spec.DeployVolume
 	if dc != nil {
 		if overlay, ok := dc.Lookup(box, instance); ok {
@@ -281,7 +282,7 @@ func resolveDirectVolumes(ctx context.Context, ex *sdk.Executor, dc *deploykit.D
 	if err != nil {
 		return nil, err
 	}
-	return &directVolumes{volumes: volumes, bindMounts: bindMounts, mountArgs: mounts.args, encryptedDirs: mounts.encryptedDirs, leaseLocks: mounts.leaseLocks}, nil
+	return &directVolumes{volumes: volumes, bindMounts: bindMounts, mountArgs: mounts.args, encryptedDirs: mounts.encryptedDirs, leaseLocks: mounts.leaseLocks, fill: mounts.fill}, nil
 }
 
 // resolvePodStartDirect resolves the direct-mode (non-unit) start plan: the launch argv the
@@ -393,6 +394,12 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 	}
 
 	tunnel := resolvePodTunnelPlan(dc, box, instance)
+
+	// A direct launch has no unit to run the fill: it writes the plan `charly start` runs once the
+	// container is up, whether or not `charly config` ran before.
+	if _, _, err := writeMountFill(box, instance, img.fill); err != nil {
+		return nil, podSelection{}, err
+	}
 
 	return &spec.PodLifecyclePlan{
 		Mode: "direct", ContainerName: name, RunArgv: leasedRun(box, instance, img.leaseLocks, sel.binary(), argv), EngineBin: sel.binary(),

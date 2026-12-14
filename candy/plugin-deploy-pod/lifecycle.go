@@ -152,6 +152,15 @@ func podStart(ctx context.Context, exec *sdk.Executor, p lifecycleParams) (*pb.I
 	if err := waitContainerRunning(ctx, exec, p, plan); err != nil {
 		return nil, err
 	}
+	fill, err := startFillArgv(plan.Mode, box, instance)
+	if err != nil {
+		return nil, err
+	}
+	if fill != nil {
+		if _, err := podCli(ctx, exec, false, false, fill...); err != nil {
+			return nil, fmt.Errorf("plugin-deploy-pod start: filling the deployment's volumes: %w", err)
+		}
+	}
 	// The container is up, but supervisord's RUNNING is only the process state: a
 	// start wrapper that is still waiting on its database is RUNNING too. Run the
 	// deploy's AUTHORED probes.readiness Op before returning, so `charly start` and

@@ -26,20 +26,15 @@ package deploypod
 // record's `volume:` list places the label volumes the map does not render.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
@@ -59,8 +54,7 @@ type boxSeed struct {
 }
 
 // fillEncrypted fills the encrypted-backed mounts, whose plaintext directory is mounted: the
-// caller runs the encrypted-volume plan first. Each `from:` fill comes before the `pull:` rows,
-// and every background row completes here, while the plaintext is still mounted.
+// caller runs the encrypted-volume plan first. Each `from:` fill comes before the `pull:` rows.
 func (d *deployMounts) fillEncrypted(ctx context.Context) error {
 	if d == nil {
 		return nil
@@ -71,12 +65,17 @@ func (d *deployMounts) fillEncrypted(ctx context.Context) error {
 		}
 	}
 	for _, p := range d.encryptedPulls {
-		run, err := deploykit.RunVolumePull(ctx, p.req)
-		if err := errors.Join(err, run.Wait(ctx)); err != nil {
+		if err := runPull(ctx, p.req); err != nil {
 			return fmt.Errorf("mount %q: %w", p.key, err)
 		}
 	}
 	return nil
+}
+
+// runPull runs one volume's rows and returns when the volume holds them.
+func runPull(ctx context.Context, req deploykit.VolumePullRequest) error {
+	run, err := deploykit.RunVolumePull(ctx, req)
+	return errors.Join(err, run.Wait(ctx))
 }
 
 // encryptedPull is the `pull:` of one encrypted-backed mount.
@@ -90,7 +89,8 @@ type encryptedPull struct {
 type deployMounts struct {
 	args   []string
 	leases []*deploykit.VolumeWriterLease
-	pulls  []*deploykit.VolumePullRun
+	// fill are the mounts whose rows run in the deployment, once its container is up.
+	fill []spec.MountFill
 	// leaseLocks are the lease files of the exclusive writable mounts, which the deployment's
 	// holder keeps while its container runs (D-VOL-6).
 	leaseLocks []string
@@ -120,21 +120,6 @@ func (d *deployMounts) release() {
 		_ = l.Release()
 	}
 	d.leases = nil
-}
-
-// waitPulls blocks until every background fill completed. It must run AFTER the fill starts and
-// BEFORE the container starts, so the workload never sees a half-filled volume (D-PULL-1).
-func (d *deployMounts) waitPulls(ctx context.Context) error {
-	if d == nil {
-		return nil
-	}
-	for _, p := range d.pulls {
-		if err := p.Wait(ctx); err != nil {
-			return err
-		}
-	}
-	d.pulls = nil
-	return nil
 }
 
 // withoutRendered returns the extra mounts without the ones this deployment's `mount:` map owns:
@@ -346,12 +331,18 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 		// volume itself, so a named volume is filled here only when a `pull:` would write it
 		// first. A bind source is filled here, an encrypted one once its plaintext is mounted. The
 		// fill comes first: a `pull:` row fills what is still missing.
+		// D-PULL-1: a `command` row runs in the deployment, once its services are up. The rows of a
+		// mount keep their order, so a mount with one runs all of them there.
+		inDeployment, e := hasCommandRow(mp.Pull)
+		if e != nil {
+			return nil, fmt.Errorf("mount %q: %w", key, e)
+		}
 		var fill *deploykit.VolumeFill
 		if from != "" {
 			if fill, e = rc.fromFill(from, target); e != nil {
 				return nil, fmt.Errorf("mount %q: %w", key, e)
 			}
-		} else if rc.Seed != nil && (backing == deploykit.VolumeBackingNamed && len(mp.Pull) > 0 || backing != deploykit.VolumeBackingNamed && writable) {
+		} else if rc.Seed != nil && (backing == deploykit.VolumeBackingNamed && len(mp.Pull) > 0 && !inDeployment || backing != deploykit.VolumeBackingNamed && writable) {
 			fill = &deploykit.VolumeFill{Engine: rc.Seed.Engine, ImageRef: rc.Seed.ImageRef, Meta: rc.Seed.Meta, BoxPath: target}
 		}
 		if fill != nil {
@@ -363,7 +354,13 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 			}
 		}
 
-		if len(mp.Pull) > 0 {
+		switch {
+		case inDeployment:
+			// Only a deployment that writes the volume fills it.
+			if writable {
+				out.fill = append(out.fill, spec.MountFill{Volume: realName, Path: target, Pull: mp.Pull})
+			}
+		case len(mp.Pull) > 0:
 			req, e := rc.pullRequest(key, realName, backing, source, target, mp.Pull)
 			if e != nil {
 				return nil, e
@@ -372,11 +369,9 @@ func resolveDeployMounts(ctx context.Context, rc mountResolveContext) (out *depl
 				out.encryptedPulls = append(out.encryptedPulls, encryptedPull{key: key, req: req})
 				continue
 			}
-			run, e := deploykit.RunVolumePull(ctx, req)
-			if e != nil {
+			if e := runPull(ctx, req); e != nil {
 				return nil, e
 			}
-			out.pulls = append(out.pulls, run)
 		}
 	}
 	return out, nil
@@ -417,11 +412,24 @@ func expandHostPath(p string) (string, error) {
 // variable so a test can stand a directory in for the volume.
 var engineVolumePullEnv = deploykit.EngineVolumePullEnv
 
-// pullRequest is the fill a mount's `pull:` rows ask for (D-PULL-1). It writes `source`, the
-// volume's host directory: a bind mount's directory, or an encrypted volume's plaintext, which
-// holds content only while it is mounted. A named engine volume is written through the box's
-// containers instead; a `command` row runs on the host, which cannot write one, so it is refused
-// there — never run to no effect.
+// hasCommandRow reports whether a mount point's rows hold a `command` row.
+func hasCommandRow(rows []spec.Pull) (bool, error) {
+	for _, row := range rows {
+		_, arm, err := deploykit.DecodePull(row)
+		if err != nil {
+			return false, err
+		}
+		if arm == deploykit.PullCommand {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// pullRequest is the fill a mount's url and source `pull:` rows ask for at configuration
+// (D-PULL-1). It writes `source`, the volume's host directory: a bind mount's directory, or an
+// encrypted volume's plaintext, which holds content only while it is mounted. A named engine volume
+// is written through the box's containers instead.
 func (rc mountResolveContext) pullRequest(key, realName, backing, source, target string, rows []spec.Pull) (deploykit.VolumePullRequest, error) {
 	env := rc.PullEnv
 	env.VolumeRoot = source
@@ -432,15 +440,6 @@ func (rc mountResolveContext) pullRequest(key, realName, backing, source, target
 	if backing == deploykit.VolumeBackingNamed {
 		if rc.Seed == nil {
 			return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: pull: no box image to write the named volume with", key)
-		}
-		for _, row := range rows {
-			_, arm, err := deploykit.DecodePull(row)
-			if err != nil {
-				return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: %w", key, err)
-			}
-			if arm == deploykit.PullCommand {
-				return deploykit.VolumePullRequest{}, fmt.Errorf("mount %q: a command pull runs on the host, which cannot write a named engine volume; a url or source row fills it", key)
-			}
 		}
 		env = engineVolumePullEnv(env, deploykit.EngineVolume{Engine: rc.Seed.Engine, ImageRef: rc.Seed.ImageRef, Meta: rc.Seed.Meta, Name: source})
 	}
@@ -507,11 +506,8 @@ func resolveDeployMountsForConfig(ctx context.Context, ex *sdk.Executor, dc *dep
 		SELinux:            deploykit.HostSELinuxEnabled(),
 		BoxImage:           localBoxImage(seedEngine(seed)),
 		PullEnv: deploykit.PullEnv{
-			// A `pull:` row's `command` arm (and its `unless:` guard) runs on the host, under the
-			// row's own timeout; url rows use the SDK's FetchURL and source rows its
-			// LocalSourceResolver defaults, so all three D-PULL-1 arms are reachable.
-			RunCommand: runPullCommand,
-			Logf:       func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
+			// url rows use the SDK's FetchURL and source rows its LocalSourceResolver.
+			Logf: func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
 		},
 	})
 }
@@ -566,34 +562,6 @@ func readProjectPublish(ctx context.Context, ex *sdk.Executor, box, instance str
 		return nil, err
 	}
 	return node.Publish, nil
-}
-
-// runPullCommand runs a `pull:` row's command arm on the host: the row's shell, the row's named
-// user when it carries one (the invoking user otherwise). The context carries the row's timeout.
-func runPullCommand(ctx context.Context, command, runAs string) (string, string, int, error) {
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	if runAs != "" {
-		u, err := user.Lookup(runAs)
-		if err != nil {
-			// The row named a user the host does not have: say so rather than silently running the
-			// fill as the invoking user.
-			return "", "", -1, fmt.Errorf("pull command: the row's run_as user %q is unknown on this host: %w", runAs, err)
-		}
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
-	}
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return out.String(), errb.String(), ee.ExitCode(), nil
-		}
-		return out.String(), errb.String(), -1, err
-	}
-	return out.String(), errb.String(), 0, nil
 }
 
 // resolvedProjectFor is the host's resolved-project envelope for the project box belongs to, or nil
