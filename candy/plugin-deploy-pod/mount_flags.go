@@ -2,6 +2,7 @@ package deploypod
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"strings"
@@ -113,17 +114,21 @@ func layerMountPlacements(mounts, layer map[string]spec.Mount) map[string]spec.M
 }
 
 // persistedPlacements is the per-host entry's `mount:` after this run: what earlier runs
-// persisted, with this run's placements layered over it per key. It is nil when the run places
+// persisted, with this run's placements layered over it per key. A key in replaced loses its prior
+// entry, so a mount whose store a flag placed keeps the name alone. It is nil when the run places
 // nothing, which leaves the entry's `mount:` untouched.
-func persistedPlacements(dc *deploykit.DeployConfig, box, instance string, placements map[string]spec.Mount) map[string]spec.Mount {
+func persistedPlacements(dc *deploykit.DeployConfig, box, instance string, placements map[string]spec.Mount, replaced []string) map[string]spec.Mount {
 	if len(placements) == 0 {
 		return nil
 	}
 	var prior map[string]spec.Mount
 	if dc != nil {
 		if node, ok := dc.Lookup(box, instance); ok {
-			prior = node.Mount
+			prior = maps.Clone(node.Mount)
 		}
+	}
+	for _, key := range replaced {
+		delete(prior, key)
 	}
 	return layerMountPlacements(prior, placements)
 }

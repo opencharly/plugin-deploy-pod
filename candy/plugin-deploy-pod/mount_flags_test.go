@@ -100,15 +100,15 @@ func TestPersistedPlacements(t *testing.T) {
 	dc := &deploykit.DeployConfig{Deploy: map[string]spec.DeployNode{
 		spec.DeployKey("pbox", ""): {Mount: map[string]spec.Mount{"old": {Type: "bind", Host: "/old"}, "vault": {Type: "volume"}}},
 	}}
-	if got := persistedPlacements(dc, "pbox", "", nil); got != nil {
+	if got := persistedPlacements(dc, "pbox", "", nil, nil); got != nil {
 		t.Fatalf("no placements must persist nothing, got %+v", got)
 	}
-	got := persistedPlacements(dc, "pbox", "", map[string]spec.Mount{"vault": {Type: "encrypted"}})
+	got := persistedPlacements(dc, "pbox", "", map[string]spec.Mount{"vault": {Type: "encrypted"}}, nil)
 	want := map[string]spec.Mount{"old": {Type: "bind", Host: "/old"}, "vault": {Type: "encrypted"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("persisted = %+v, want %+v", got, want)
 	}
-	if got := persistedPlacements(nil, "pbox", "", map[string]spec.Mount{"v": {Type: "bind"}}); !reflect.DeepEqual(got, map[string]spec.Mount{"v": {Type: "bind"}}) {
+	if got := persistedPlacements(nil, "pbox", "", map[string]spec.Mount{"v": {Type: "bind"}}, nil); !reflect.DeepEqual(got, map[string]spec.Mount{"v": {Type: "bind"}}) {
 		t.Fatalf("with no per-host document the placements are the whole map, got %+v", got)
 	}
 }
