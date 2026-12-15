@@ -34,6 +34,20 @@ func TestStorePlacementsMovesANamedStoresFlagToItsNode(t *testing.T) {
 	}
 }
 
+// TestStorePlacementsMovesAVolumeFlagToo: `--volume` on a mount that names a store places the
+// store's node as the engine volume, and leaves the name.
+func TestStorePlacementsMovesAVolumeFlagToo(t *testing.T) {
+	flag := spec.Mount{Type: "volume"}
+	rest, nodes, keys, err := storePlacements(map[string]spec.Mount{"models": flag}, map[string]spec.Mount{"models": {Name: "shared-models"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(rest, map[string]spec.Mount{"models": {Name: "shared-models"}}) ||
+		!reflect.DeepEqual(nodes, map[string]spec.Mount{"shared-models": flag}) || !slices.Equal(keys, []string{"models"}) {
+		t.Errorf("rest = %+v nodes = %+v keys = %v, want the volume flag on shared-models", rest, nodes, keys)
+	}
+}
+
 // TestStorePlacementsRefusesTwoBackingsForOneStore: two flags cannot give one store two backings.
 func TestStorePlacementsRefusesTwoBackingsForOneStore(t *testing.T) {
 	_, _, _, err := storePlacements(
