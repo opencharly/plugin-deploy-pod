@@ -304,6 +304,10 @@ grep -E '^(StopTimeout|TimeoutStopSec)=' ~/.config/containers/systemd/charly-<na
 grep '^Volume=' ~/.config/containers/systemd/charly-<name>.container
 ```
 
+### A mount `host` expands through the resolver
+
+A mount entry's `host` is a `#HostPath` (D-STORE-13). It expands through `kit.ExpandHostHome`: `~/`, `$HOME`, charly's root tokens (each the directory `spec/storeroot` resolves for its variable, so `$CHARLY_DATA_HOME/models` follows `XDG_DATA_HOME` when `CHARLY_DATA_HOME` is unset) and the XDG base variables. Never expand it with `os.ExpandEnv`, which sees only the process environment and turns an unset root token into the filesystem root.
+
 ### Units that call `charly`
 
 A mount whose `pull:` holds a `command` row is filled by `charly config fill`, never on the host: the app unit runs it in `ExecStartPost=`, `run_mode=direct` runs it after `config` launches the container and at each `charly start` that launches it, and `run_mode=systemd-unit` refuses such a pull.

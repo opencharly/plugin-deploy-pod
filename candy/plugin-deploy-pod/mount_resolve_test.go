@@ -377,17 +377,28 @@ func TestEffectiveLeaseMode(t *testing.T) {
 
 func TestExpandHostPath(t *testing.T) {
 	home, _ := os.UserHomeDir()
+	t.Setenv("HOME", home)
 	t.Setenv("SPIKE_ROOT", "/srv/x")
+	// With CHARLY_DATA_HOME unset, the root token is the XDG base's charly directory (D-STORE-13).
+	t.Setenv("CHARLY_DATA_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "/srv/data")
 	for _, tc := range []struct{ in, want string }{
 		{"/abs/path", "/abs/path"},
 		{"~/data", filepath.Join(home, "data")},
 		{"~", home},
-		{"$SPIKE_ROOT/db", "/srv/x/db"},
+		{"$HOME/db", filepath.Join(home, "db")},
+		{"$CHARLY_DATA_HOME/models", "/srv/data/charly/models"},
+		{"${CHARLY_DATA_HOME}/x", "/srv/data/charly/x"},
+		{"$SPIKE_ROOT/db", "$SPIKE_ROOT/db"}, // not a D-STORE-13 token: left literal
 	} {
 		got, err := expandHostPath(tc.in)
 		if err != nil || got != tc.want {
 			t.Errorf("expandHostPath(%q)=%q,%v want %q", tc.in, got, err, tc.want)
 		}
+	}
+	t.Setenv("CHARLY_DATA_HOME", "/srv/charly-data")
+	if got, err := expandHostPath("$CHARLY_DATA_HOME/models"); err != nil || got != "/srv/charly-data/models" {
+		t.Errorf("with CHARLY_DATA_HOME set: expandHostPath = %q, %v; want /srv/charly-data/models", got, err)
 	}
 	if _, err := expandHostPath(""); err == nil {
 		t.Error("expandHostPath(\"\") should error")
