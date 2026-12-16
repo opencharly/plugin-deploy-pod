@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/opencharly/sdk"
 	"github.com/opencharly/sdk/deploykit"
@@ -401,10 +402,44 @@ func resolvePodStartDirect(ctx context.Context, ex *sdk.Executor, box, instance 
 		return nil, podSelection{}, err
 	}
 
+	exists, err := directContainerExists(ctx, ex, sel, name)
+	if err != nil {
+		return nil, podSelection{}, err
+	}
 	return &spec.PodLifecyclePlan{
-		Mode: "direct", ContainerName: name, RunArgv: leasedRun(box, instance, img.leaseLocks, sel.binary(), argv), EngineBin: sel.binary(),
+		Mode: "direct", ContainerName: name, RunArgv: directStartRunArgv(argv, sel, box, instance, name, img.leaseLocks, exists), EngineBin: sel.binary(),
 		Enc: encJSON, Tunnel: tunnel,
 	}, sel, nil
+}
+
+// directContainerExists reports whether a container named name already exists on the venue. The
+// probe runs the engine's `inspect` under a shell that always exits 0 and prints present or
+// absent, so an unreadable answer is an error, never read as absence.
+func directContainerExists(ctx context.Context, ex venueExecutor, sel podSelection, name string) (bool, error) {
+	inspect := prependEngineGlobalArgs(sel.Target, []string{sel.binary(), "inspect", "--format", "{{.Id}}", name})
+	out, err := ex.VenueCapture(ctx, "if "+shellJoin(inspect)+" >/dev/null 2>&1; then echo present; else echo absent; fi")
+	if err != nil {
+		return false, fmt.Errorf("probe container %s: %w", name, err)
+	}
+	switch strings.TrimSpace(out) {
+	case "present":
+		return true, nil
+	case "absent":
+		return false, nil
+	}
+	return false, fmt.Errorf("probe container %s: unexpected answer %q", name, strings.TrimSpace(out))
+}
+
+// directStartRunArgv returns the argv a direct-mode start runs, under the deployment's exclusive
+// volume leases: when the named container already exists — what `charly stop` leaves behind — the
+// existing container is started with `<engine> start <name>` instead of launching a second one
+// under the same name; otherwise the resolved launch argv runs.
+func directStartRunArgv(runArgv []string, sel podSelection, box, instance, name string, leaseLocks []string, exists bool) []string {
+	argv := runArgv
+	if exists {
+		argv = prependEngineGlobalArgs(sel.Target, []string{sel.binary(), "start", name})
+	}
+	return leasedRun(box, instance, leaseLocks, sel.binary(), argv)
 }
 
 // resolvePodStopPlan builds the pod STOP plan.
