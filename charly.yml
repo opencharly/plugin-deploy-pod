@@ -890,6 +890,13 @@ pod-mount-fill:
                 type: bind
                 host: /var/tmp/charly-check-mount-fill/root
 
+# The direct-mode stop/start witness: its own deployment name, so no quadlet unit another bed
+# step wrote under $HOME/.config/containers/systemd can steer its stop through systemctl.
+pod-direct-start:
+    pod:
+        image: mount-fill-image
+        disposable: true
+
 pod-stop-timeout:
     pod:
         image: stop-timeout-image
@@ -1394,14 +1401,14 @@ check-pod-mount-fill:
                     mkdir -p .check && cfg=$(mktemp -d "$PWD/.check/direct-cfg.XXXXXX")
                     export CHARLY_CONFIG_HOME="$cfg" CHARLY_DATA_HOME="$cfg/data"
                     ${CHARLY_BIN} settings set run_mode direct > .check/direct-settings.log 2>&1
-                    ${CHARLY_BIN} config pod-mount-fill > .check/direct-config.log 2>&1 || { tail -8 .check/direct-config.log; exit 1; }
-                    test "$(podman inspect --format '{{.State.Status}}' charly-pod-mount-fill)" = running
-                    ${CHARLY_BIN} stop pod-mount-fill > .check/direct-stop.log 2>&1 || { tail -8 .check/direct-stop.log; exit 1; }
-                    test "$(podman inspect --format '{{.State.Status}}' charly-pod-mount-fill)" = exited
-                    ${CHARLY_BIN} start pod-mount-fill > .check/direct-start.log 2>&1 || { tail -20 .check/direct-start.log; exit 1; }
-                    test "$(podman inspect --format '{{.State.Status}}' charly-pod-mount-fill)" = running
-                    ${CHARLY_BIN} stop pod-mount-fill > /dev/null 2>&1 || true
-                    ${CHARLY_BIN} deploy del pod-mount-fill > /dev/null 2>&1 || true
+                    ${CHARLY_BIN} config pod-direct-start > .check/direct-config.log 2>&1 || { tail -8 .check/direct-config.log; exit 1; }
+                    test "$(podman inspect --format '{{.State.Status}}' charly-pod-direct-start)" = running
+                    ${CHARLY_BIN} stop pod-direct-start > .check/direct-stop.log 2>&1 || { tail -8 .check/direct-stop.log; exit 1; }
+                    test "$(podman inspect --format '{{.State.Status}}' charly-pod-direct-start)" = exited
+                    ${CHARLY_BIN} start pod-direct-start > .check/direct-start.log 2>&1 || { tail -20 .check/direct-start.log; exit 1; }
+                    test "$(podman inspect --format '{{.State.Status}}' charly-pod-direct-start)" = running
+                    ${CHARLY_BIN} stop pod-direct-start > /dev/null 2>&1 || true
+                    ${CHARLY_BIN} deploy del pod-direct-start > /dev/null 2>&1 || true
                     echo MOUNT-DIRECT-STOP-START-OK
             - check: >-
                 NAMED VOLUME PULL: `config` fills a named engine volume from its mount point's
