@@ -386,26 +386,14 @@ func mountSource(mount spec.Mount, storage deploykit.VolumeStorage, backing stri
 	return storage.Path(backing)
 }
 
-// expandHostPath expands a #HostPath: a leading `~/`, and any `$…` token from the environment.
+// expandHostPath expands a #HostPath through the one expander D-STORE-13 names: `~/`, `$HOME`,
+// charly's root tokens (each the root spec/storeroot resolves for its variable) and the XDG
+// base-directory variables. A token whose root does not resolve to an absolute path stays literal.
 func expandHostPath(p string) (string, error) {
 	if p == "" {
 		return "", fmt.Errorf("the host path is empty")
 	}
-	if p == "~" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve the home dir for %q: %w", p, err)
-		}
-		return home, nil
-	}
-	if strings.HasPrefix(p, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve the home dir for %q: %w", p, err)
-		}
-		return filepath.Join(home, p[2:]), nil
-	}
-	return os.ExpandEnv(p), nil
+	return kit.ExpandHostHome(p), nil
 }
 
 // engineVolumePullEnv is the sdk's environment for a pull into an engine volume; a package
